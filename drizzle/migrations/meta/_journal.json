@@ -1,5 +1,13 @@
 {
   "version": "7",
   "dialect": "postgresql",
-  "entries": []
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797200216458,
+      "tag": "0000_family_office_crm_v1",
+      "breakpoints": true
+    }
+  ]
 }

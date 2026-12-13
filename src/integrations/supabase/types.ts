@@ -14,16 +14,467 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      asset_master: {
+        Row: {
+          asset_class: Database["public"]["Enums"]["asset_class"]
+          isin: string
+          locked: boolean
+          name: string | null
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          asset_class: Database["public"]["Enums"]["asset_class"]
+          isin: string
+          locked?: boolean
+          name?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          asset_class?: Database["public"]["Enums"]["asset_class"]
+          isin?: string
+          locked?: boolean
+          name?: string | null
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
+      audit_log: {
+        Row: {
+          action: string
+          actor: string | null
+          at: string
+          id: number
+          new_data: Json | null
+          old_data: Json | null
+          row_id: string | null
+          table_name: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor?: string | null
+          at?: string
+          id?: never
+          new_data?: Json | null
+          old_data?: Json | null
+          row_id?: string | null
+          table_name: string
+        }
+        Update: {
+          action?: string
+          actor?: string | null
+          at?: string
+          id?: never
+          new_data?: Json | null
+          old_data?: Json | null
+          row_id?: string | null
+          table_name?: string
+        }
+        Relationships: []
+      }
+      corrections: {
+        Row: {
+          corrected_value: string | null
+          created_at: string
+          created_by: string | null
+          id: number
+          original_value: string | null
+          reason: string | null
+          scope_key: string
+          stage: Database["public"]["Enums"]["correction_stage"]
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          corrected_value?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: never
+          original_value?: string | null
+          reason?: string | null
+          scope_key: string
+          stage: Database["public"]["Enums"]["correction_stage"]
+          status?: string
+        }
+        Update: {
+          corrected_value?: string | null
+          created_at?: string
+          created_by?: string | null
+          id?: never
+          original_value?: string | null
+          reason?: string | null
+          scope_key?: string
+          stage?: Database["public"]["Enums"]["correction_stage"]
+          status?: string
+        }
+        Relationships: []
+      }
+      entities: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          display_name: string
+          household_id: string | null
+          id: string
+          relationship_manager: string | null
+          type: Database["public"]["Enums"]["entity_type"]
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          display_name: string
+          household_id?: string | null
+          id?: string
+          relationship_manager?: string | null
+          type?: Database["public"]["Enums"]["entity_type"]
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          display_name?: string
+          household_id?: string | null
+          id?: string
+          relationship_manager?: string | null
+          type?: Database["public"]["Enums"]["entity_type"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "entities_household_id_fkey"
+            columns: ["household_id"]
+            isOneToOne: false
+            referencedRelation: "entities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      entity_aliases: {
+        Row: {
+          alias_key: string
+          alias_raw: string
+          created_at: string
+          created_by: string | null
+          entity_id: string
+          id: number
+          source: string | null
+          status: Database["public"]["Enums"]["alias_status"]
+        }
+        ComputedFields: never
+        Insert: {
+          alias_key: string
+          alias_raw: string
+          created_at?: string
+          created_by?: string | null
+          entity_id: string
+          id?: never
+          source?: string | null
+          status: Database["public"]["Enums"]["alias_status"]
+        }
+        Update: {
+          alias_key?: string
+          alias_raw?: string
+          created_at?: string
+          created_by?: string | null
+          entity_id?: string
+          id?: never
+          source?: string | null
+          status?: Database["public"]["Enums"]["alias_status"]
+        }
+        Relationships: [
+          {
+            foreignKeyName: "entity_aliases_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "entities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      holdings_records: {
+        Row: {
+          admin_id: string | null
+          approved_at: string | null
+          approved_by: string | null
+          as_of_date: string | null
+          asset_class: Database["public"]["Enums"]["asset_class"]
+          confidence: number | null
+          contributions_cumulative: number | null
+          contributions_period: number | null
+          created_at: string
+          currency: string | null
+          distributions_cumulative: number | null
+          distributions_period: number | null
+          entity_id: string | null
+          extracted_asset_class:
+            | Database["public"]["Enums"]["asset_class"]
+            | null
+          extracted_nav: number | null
+          flags: string[]
+          fund_name: string | null
+          id: string
+          investor_name: string | null
+          isin: string | null
+          nav: number | null
+          notes: string[]
+          raw_file_id: string | null
+          source: Database["public"]["Enums"]["source_kind"]
+          source_snippet: string | null
+          status: Database["public"]["Enums"]["record_status"]
+          unfunded_commitment: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          admin_id?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          as_of_date?: string | null
+          asset_class?: Database["public"]["Enums"]["asset_class"]
+          confidence?: number | null
+          contributions_cumulative?: number | null
+          contributions_period?: number | null
+          created_at?: string
+          currency?: string | null
+          distributions_cumulative?: number | null
+          distributions_period?: number | null
+          entity_id?: string | null
+          extracted_asset_class?:
+            | Database["public"]["Enums"]["asset_class"]
+            | null
+          extracted_nav?: number | null
+          flags?: string[]
+          fund_name?: string | null
+          id?: string
+          investor_name?: string | null
+          isin?: string | null
+          nav?: number | null
+          notes?: string[]
+          raw_file_id?: string | null
+          source: Database["public"]["Enums"]["source_kind"]
+          source_snippet?: string | null
+          status?: Database["public"]["Enums"]["record_status"]
+          unfunded_commitment?: number | null
+        }
+        Update: {
+          admin_id?: string | null
+          approved_at?: string | null
+          approved_by?: string | null
+          as_of_date?: string | null
+          asset_class?: Database["public"]["Enums"]["asset_class"]
+          confidence?: number | null
+          contributions_cumulative?: number | null
+          contributions_period?: number | null
+          created_at?: string
+          currency?: string | null
+          distributions_cumulative?: number | null
+          distributions_period?: number | null
+          entity_id?: string | null
+          extracted_asset_class?:
+            | Database["public"]["Enums"]["asset_class"]
+            | null
+          extracted_nav?: number | null
+          flags?: string[]
+          fund_name?: string | null
+          id?: string
+          investor_name?: string | null
+          isin?: string | null
+          nav?: number | null
+          notes?: string[]
+          raw_file_id?: string | null
+          source?: Database["public"]["Enums"]["source_kind"]
+          source_snippet?: string | null
+          status?: Database["public"]["Enums"]["record_status"]
+          unfunded_commitment?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "holdings_records_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "entities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "holdings_records_raw_file_id_fkey"
+            columns: ["raw_file_id"]
+            isOneToOne: false
+            referencedRelation: "raw_files"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      raw_files: {
+        Row: {
+          filename: string
+          id: string
+          note: string | null
+          received_at: string
+          sender: string | null
+          sha256: string
+          source: Database["public"]["Enums"]["source_kind"]
+          status: string
+          storage_path: string
+        }
+        ComputedFields: never
+        Insert: {
+          filename: string
+          id?: string
+          note?: string | null
+          received_at?: string
+          sender?: string | null
+          sha256: string
+          source: Database["public"]["Enums"]["source_kind"]
+          status?: string
+          storage_path: string
+        }
+        Update: {
+          filename?: string
+          id?: string
+          note?: string | null
+          received_at?: string
+          sender?: string | null
+          sha256?: string
+          source?: Database["public"]["Enums"]["source_kind"]
+          status?: string
+          storage_path?: string
+        }
+        Relationships: []
+      }
+      tasks: {
+        Row: {
+          assigned_to: string | null
+          created_at: string
+          created_by: string | null
+          details: string | null
+          entity_id: string | null
+          id: string
+          kind: string
+          raw_file_id: string | null
+          status: Database["public"]["Enums"]["task_status"]
+          title: string
+        }
+        ComputedFields: never
+        Insert: {
+          assigned_to?: string | null
+          created_at?: string
+          created_by?: string | null
+          details?: string | null
+          entity_id?: string | null
+          id?: string
+          kind: string
+          raw_file_id?: string | null
+          status?: Database["public"]["Enums"]["task_status"]
+          title: string
+        }
+        Update: {
+          assigned_to?: string | null
+          created_at?: string
+          created_by?: string | null
+          details?: string | null
+          entity_id?: string | null
+          id?: string
+          kind?: string
+          raw_file_id?: string | null
+          status?: Database["public"]["Enums"]["task_status"]
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "tasks_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "entities"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tasks_raw_file_id_fkey"
+            columns: ["raw_file_id"]
+            isOneToOne: false
+            referencedRelation: "raw_files"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_roles: {
+        Row: {
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }
+        Update: {
+          role?: Database["public"]["Enums"]["app_role"]
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
-      [_ in never]: never
+      current_positions: {
+        Row: {
+          as_of_date: string | null
+          contributions_cumulative: number | null
+          currency: string | null
+          distributions_cumulative: number | null
+          effective_class: Database["public"]["Enums"]["asset_class"] | null
+          entity_id: string | null
+          extracted_asset_class:
+            | Database["public"]["Enums"]["asset_class"]
+            | null
+          fund_name: string | null
+          id: string | null
+          isin: string | null
+          lag_days: number | null
+          nav: number | null
+          source: Database["public"]["Enums"]["source_kind"] | null
+          suppressed: boolean | null
+          unfunded_commitment: number | null
+        }
+        ComputedFields: never
+        Relationships: [
+          {
+            foreignKeyName: "holdings_records_entity_id_fkey"
+            columns: ["entity_id"]
+            isOneToOne: false
+            referencedRelation: "entities"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Functions: {
-      [_ in never]: never
+      can_write: { Args: Record<PropertyKey, never>; Returns: boolean }
+      has_role: {
+        Args: { _role: Database["public"]["Enums"]["app_role"] }
+        Returns: boolean
+      }
+      is_staff: { Args: Record<PropertyKey, never>; Returns: boolean }
     }
     Enums: {
-      [_ in never]: never
+      alias_status: "confirmed" | "rejected"
+      app_role: "admin" | "ops" | "rm" | "viewer"
+      asset_class:
+        | "bond"
+        | "structured_note"
+        | "fund_open"
+        | "fund_closed"
+        | "cash"
+        | "unknown"
+      correction_stage:
+        | "extraction"
+        | "entity_match"
+        | "classification"
+        | "dedup"
+      entity_type: "person" | "company" | "trust" | "household"
+      record_status: "pending_ops_review" | "flagged" | "approved" | "rejected"
+      source_kind: "sanapir" | "apex" | "fund_report" | "email" | "manual"
+      task_status: "open" | "done"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -150,6 +601,27 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      alias_status: ["confirmed", "rejected"],
+      app_role: ["admin", "ops", "rm", "viewer"],
+      asset_class: [
+        "bond",
+        "structured_note",
+        "fund_open",
+        "fund_closed",
+        "cash",
+        "unknown",
+      ],
+      correction_stage: [
+        "extraction",
+        "entity_match",
+        "classification",
+        "dedup",
+      ],
+      entity_type: ["person", "company", "trust", "household"],
+      record_status: ["pending_ops_review", "flagged", "approved", "rejected"],
+      source_kind: ["sanapir", "apex", "fund_report", "email", "manual"],
+      task_status: ["open", "done"],
+    },
   },
 } as const
