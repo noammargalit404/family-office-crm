@@ -7,6 +7,7 @@ describe("files", () => {
     expect(detectSource("Sanapir_daily_2026-12-14.csv")).toBe("sanapir");
     expect(detectSource("APEX Q3 statement.pdf")).toBe("apex");
     expect(detectSource("Venture Fund II.xlsx")).toBe("fund_report");
+    expect(detectSource("statement.pdf", "Reports <noreply@apexgroup.com>")).toBe("apex");
   });
 
   it("accepts statement formats only", () => {
