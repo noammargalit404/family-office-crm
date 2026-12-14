@@ -12,8 +12,19 @@ import {
 
 const GATEWAY = "https://connector-gateway.lovable.dev/google_mail/gmail/v1";
 const BUCKET = "raw-files";
-/** Which emails to look at. Read-only access: nothing in the mailbox is ever changed. */
-const DEFAULT_QUERY = "in:inbox newer_than:30d";
+/**
+ * Which emails to look at. Read-only access: nothing in the mailbox is ever changed.
+ * Google's own account emails (security alerts, welcome mail) and promotions/social mail
+ * are skipped, so they don't turn into "retrieve statement" tasks.
+ */
+const DEFAULT_QUERY = [
+  "in:inbox",
+  "newer_than:30d",
+  "-from:accounts.google.com",
+  "-from:google.com",
+  "-category:promotions",
+  "-category:social",
+].join(" ");
 const MAX_MESSAGES_PER_RUN = 25;
 
 export type ImportSummary = {

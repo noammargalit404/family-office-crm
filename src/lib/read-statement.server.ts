@@ -1,0 +1,260 @@
+// Server only: reads one stored file into holdings_records for ops review.
+// CSV/Excel with recognizable columns are read directly; PDFs and unfamiliar layouts go to the
+// AI model through Lovable's AI gateway. Every value is validated; nothing is guessed.
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import type { Database } from "@/integrations/supabase/types";
+import { decodeText, parseCsv } from "@/lib/csv";
+import {
+  ASSET_CLASSES, validateRecord, parseStatementTable, type AssetClass, type ExtractedRecord,
+} from "@/lib/extraction";
+import { normalizeName } from "@/lib/names";
+import { readXlsx, type Cell } from "@/lib/xlsx";
+
+type Db = SupabaseClient<Database>;
+
+const AI_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
+const AI_MODEL = "google/gemini-3.8-flash";
+const MAX_AI_BYTES = 20 * 1024 * 1024;
+const STRUCTURED_NOTE_WORDS = /barrier|autocall|auto-call|reverse convertible|(equity|index)[- ]linked|yield note|structured|\bnote\b/i;
+
+export type ReadResult = { rawFileId: string; filename: string; ok: boolean; records: number; method?: "table" | "ai"; error?: string };
+
+// ---------------- AI ----------------
+
+const FIELD_SCHEMA = {
+  investor_name: { type: ["string", "null"], description: "Investor / client / account holder exactly as written" },
+  fund_name: { type: ["string", "null"], description: "Fund, security or instrument name" },
+  isin: { type: ["string", "null"] },
+  admin_id: { type: ["string", "null"], description: "Investor or account id at the administrator" },
+  currency: { type: ["string", "null"], description: "ISO 4217 code, e.g. USD" },
+  as_of_date: { type: ["string", "null"], description: "Valuation / statement date, YYYY-MM-DD" },
+  nav: { type: ["number", "null"], description: "Current valuation (NAV / market value / capital account)" },
+  contributions_period: { type: ["number", "null"] },
+  contributions_cumulative: { type: ["number", "null"] },
+  distributions_period: { type: ["number", "null"] },
+  distributions_cumulative: { type: ["number", "null"] },
+  unfunded_commitment: { type: ["number", "null"] },
+  asset_class: { type: "string", enum: ASSET_CLASSES },
+  confidence: { type: "number", description: "0 to 1: how sure you are this row is read correctly" },
+  source_snippet: { type: ["string", "null"], description: "The short text the numbers were read from" },
+} as const;
+
+const PROMPT = `You read financial statements for a family office (fund administrator statements, capital account
+statements, bank/custodian holdings reports, structured note valuations). Extract one record per investor + holding.
+Rules:
+- Use null for anything the document does not state. Never guess, estimate or calculate a value.
+- Copy names exactly as written (keep Hebrew as Hebrew).
+- Dates as YYYY-MM-DD. Numbers as plain numbers without separators; negative numbers in parentheses are negative.
+- nav is the current valuation of the holding for that investor, not a fund total or a per-unit price.
+- asset_class: bond, structured_note (barrier/autocallable/linked/yield notes), fund_open, fund_closed
+  (private equity, venture, real estate, private credit), cash, or unknown.
+- Skip subtotal and total rows.
+- confidence: lower it when a value was hard to read or ambiguous.`;
+
+async function callAi(content: unknown[]): Promise<ExtractedRecord[]> {
+  const key = process.env["LOVABLE_API_KEY"];
+  if (!key) throw new Error("AI is not configured (LOVABLE_API_KEY missing)");
+  const res = await fetch(AI_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: AI_MODEL,
+      messages: [{ role: "system", content: PROMPT }, { role: "user", content }],
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "statement_records",
+          strict: true,
+          schema: {
+            type: "object",
+            properties: {
+              records: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: FIELD_SCHEMA,
+                  required: Object.keys(FIELD_SCHEMA),
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ["records"],
+            additionalProperties: false,
+          },
+        },
+      },
+    }),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    if (res.status === 429) throw new Error("AI is busy (rate limited). Try again in a minute.");
+    if (res.status === 402) throw new Error("AI credits are used up for this workspace.");
+    throw new Error(`AI request failed (${res.status}): ${body.slice(0, 300)}`);
+  }
+  const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+  const text = json.choices?.[0]?.message?.content;
+  if (!text) throw new Error("AI returned no content");
+  let parsed: { records?: Record<string, unknown>[] };
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error("AI returned invalid JSON");
+  }
+  return (parsed.records ?? []).map((r) => {
+    const v = validateRecord(r, { confidence: 0.5 });
+    v.notes.unshift("read by AI");
+    return v;
+  });
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function rowsToText(rows: Cell[][]): string {
+  return rows.map((r) => r.map((c) => (c === null ? "" : String(c))).join(" | ")).join("\n").slice(0, 200_000);
+}
+
+// ---------------- reading ----------------
+
+async function extract(filename: string, bytes: Uint8Array, isBankFeed: boolean): Promise<{ records: ExtractedRecord[]; method: "table" | "ai" }> {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".pdf")) {
+    if (bytes.length > MAX_AI_BYTES) throw new Error("PDF is too large to read (over 20 MB)");
+    return {
+      method: "ai",
+      records: await callAi([
+        { type: "text", text: `File name: ${filename}. Extract every holding record.` },
+        { type: "image_url", image_url: { url: `data:application/pdf;base64,${toBase64(bytes)}` } },
+      ]),
+    };
+  }
+  let rows: Cell[][];
+  if (lower.endsWith(".xlsx") || lower.endsWith(".xlsm")) rows = await readXlsx(bytes);
+  else if (lower.endsWith(".csv") || lower.endsWith(".tsv")) rows = parseCsv(decodeText(bytes));
+  else if (lower.endsWith(".xls")) throw new Error("Old .xls format can't be read. Save it as .xlsx and upload again.");
+  else throw new Error("Unsupported file type");
+
+  const table = parseStatementTable(rows, isBankFeed);
+  if (table.length) return { method: "table", records: table };
+  return {
+    method: "ai",
+    records: await callAi([{ type: "text", text: `File name: ${filename}. Spreadsheet contents (cells separated by |):\n\n${rowsToText(rows)}` }]),
+  };
+}
+
+function staleAfterDays(source: string): number {
+  return source === "sanapir" ? 5 : 120;
+}
+
+async function linkClient(db: Db, investor: string | null): Promise<string | null> {
+  if (!investor) return null;
+  const { data, error } = await db
+    .from("entity_aliases").select("entity_id")
+    .eq("alias_key", normalizeName(investor).exactKey).eq("status", "confirmed");
+  if (error) throw error;
+  const ids = [...new Set(data.map((d) => d.entity_id))];
+  return ids.length === 1 ? ids[0] : null; // several clients with the same name: ops decides
+}
+
+export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult> {
+  const { data: file, error } = await db
+    .from("raw_files").select("id, filename, source, storage_path, status").eq("id", rawFileId).single();
+  if (error) throw error;
+  const result: ReadResult = { rawFileId, filename: file.filename, ok: false, records: 0 };
+
+  try {
+    const dl = await db.storage.from("raw-files").download(file.storage_path);
+    if (dl.error) throw dl.error;
+    const bytes = new Uint8Array(await dl.data.arrayBuffer());
+    const { records, method } = await extract(file.filename, bytes, file.source === "sanapir");
+    result.method = method;
+    if (records.length === 0) throw new Error("No holdings found in this file");
+
+    // Re-reading a file replaces its earlier, still-unapproved rows.
+    await db.from("holdings_records").update({ status: "rejected", notes: ["replaced by a newer read of the same file"] })
+      .eq("raw_file_id", rawFileId).in("status", ["pending_ops_review", "flagged"]);
+
+    const isins = [...new Set(records.map((r) => r.isin).filter((x): x is string => !!x))];
+    const locked = new Map<string, AssetClass>();
+    if (isins.length) {
+      const { data: am, error: amErr } = await db.from("asset_master").select("isin, asset_class, locked").in("isin", isins);
+      if (amErr) throw amErr;
+      for (const a of am) if (a.locked) locked.set(a.isin, a.asset_class);
+    }
+
+    const rows = [];
+    for (const r of records) {
+      const entityId = await linkClient(db, r.investor_name);
+      const notes = [...r.notes];
+      let cls = r.asset_class;
+      const lockedCls = r.isin ? locked.get(r.isin) : undefined;
+      if (lockedCls && lockedCls !== cls) {
+        notes.push(`classification locked to ${lockedCls} (file said ${cls})`);
+        cls = lockedCls;
+      }
+      if (entityId) notes.push("client linked by confirmed name");
+      const flags: string[] = [];
+      if (!entityId) flags.push("client_not_linked");
+      if (r.nav === null) flags.push("missing_nav");
+      if (!r.as_of_date) flags.push("missing_as_of_date");
+      else {
+        const lag = Math.floor((Date.now() - Date.parse(r.as_of_date)) / 86_400_000);
+        if (lag > staleAfterDays(file.source)) flags.push(`stale_${lag}d`);
+        if (lag < -1) flags.push("as_of_date_in_future");
+      }
+      if (cls === "unknown") flags.push("classification_unknown");
+      else if (cls === "bond" && r.fund_name && STRUCTURED_NOTE_WORDS.test(r.fund_name)) flags.push("possible_structured_note");
+      if (r.confidence < 0.8) flags.push(`low_confidence_${r.confidence.toFixed(2)}`);
+      if (!r.currency) flags.push("missing_currency");
+      rows.push({
+        raw_file_id: rawFileId,
+        source: file.source,
+        investor_name: r.investor_name,
+        entity_id: entityId,
+        fund_name: r.fund_name,
+        isin: r.isin,
+        admin_id: r.admin_id,
+        currency: r.currency,
+        as_of_date: r.as_of_date,
+        nav: r.nav,
+        contributions_period: r.contributions_period,
+        contributions_cumulative: r.contributions_cumulative,
+        distributions_period: r.distributions_period,
+        distributions_cumulative: r.distributions_cumulative,
+        unfunded_commitment: r.unfunded_commitment,
+        asset_class: cls,
+        extracted_asset_class: r.asset_class,
+        extracted_nav: r.nav,
+        confidence: Math.round(r.confidence * 100) / 100,
+        flags,
+        notes,
+        source_snippet: r.source_snippet,
+        status: "pending_ops_review" as const,
+      });
+    }
+    const { error: insErr } = await db.from("holdings_records").insert(rows);
+    if (insErr) throw insErr;
+
+    await db.from("raw_files").update({
+      status: "extracted",
+      note: `${rows.length} holding${rows.length === 1 ? "" : "s"} read (${method === "ai" ? "AI" : "table"})`,
+    }).eq("id", rawFileId);
+    result.ok = true;
+    result.records = rows.length;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    result.error = message;
+    await db.from("raw_files").update({ status: "failed", note: message.slice(0, 300) }).eq("id", rawFileId);
+    await db.from("tasks").insert({
+      kind: "manual_extraction",
+      title: `Couldn't read: ${file.filename}`,
+      details: `${message}\nCheck the file, or enter its holdings manually.`,
+      raw_file_id: rawFileId,
+    });
+  }
+  return result;
+}
