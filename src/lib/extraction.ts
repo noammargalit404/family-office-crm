@@ -1,0 +1,215 @@
+// Shared extraction types and validation: whatever reads a file (table parser or AI),
+// its output passes through validateRecord. Invalid values become null with a note; nothing is guessed.
+import type { Database } from "@/integrations/supabase/types";
+
+import type { Cell } from "./xlsx";
+
+export type AssetClass = Database["public"]["Enums"]["asset_class"];
+export const ASSET_CLASSES: AssetClass[] = ["bond", "structured_note", "fund_open", "fund_closed", "cash", "unknown"];
+
+export type ExtractedRecord = {
+  investor_name: string | null;
+  fund_name: string | null;
+  isin: string | null;
+  admin_id: string | null;
+  currency: string | null;
+  as_of_date: string | null;
+  nav: number | null;
+  contributions_period: number | null;
+  contributions_cumulative: number | null;
+  distributions_period: number | null;
+  distributions_cumulative: number | null;
+  unfunded_commitment: number | null;
+  asset_class: AssetClass;
+  confidence: number;
+  source_snippet: string | null;
+  notes: string[];
+};
+
+export const NUMBER_FIELDS = [
+  "nav", "contributions_period", "contributions_cumulative", "distributions_period",
+  "distributions_cumulative", "unfunded_commitment",
+] as const;
+
+export function toNumber(v: unknown): number | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  let s = String(v).trim();
+  const negative = /^\(.*\)$/.test(s) || /^-/.test(s) || /-$/.test(s);
+  s = s.replace(/[^\d.,]/g, "");
+  if (!s) return null;
+  // "1.234.567,89" (European) vs "1,234,567.89"
+  if (/,\d{1,2}$/.test(s) && s.includes(".")) s = s.replace(/\./g, "").replace(",", ".");
+  else if (/,\d{1,2}$/.test(s) && !s.includes(".") && (s.match(/,/g) ?? []).length === 1) s = s.replace(",", ".");
+  else s = s.replace(/,/g, "");
+  const n = Number(s);
+  if (!Number.isFinite(n)) return null;
+  return negative ? -Math.abs(n) : n;
+}
+
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
+};
+
+function iso(y: number, m: number, d: number): string | null {
+  if (y < 100) y += 2000;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  if (y < 1990 || y > 2100) return null;
+  return dt.toISOString().slice(0, 10);
+}
+
+/** Dates: ISO, Excel serial numbers, and day-first (Israeli/European) numeric dates. */
+export function toIsoDate(v: unknown): string | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v === "number" && v > 20000 && v < 80000) {
+    const dt = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 86400000);
+    return dt.toISOString().slice(0, 10);
+  }
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return iso(+m[1], +m[2], +m[3]);
+  m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+  if (m) return iso(+m[3], +m[2], +m[1]); // day first
+  m = s.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})$/);
+  if (m && MONTHS[m[2].slice(0, 3).toLowerCase()]) return iso(+m[3], MONTHS[m[2].slice(0, 3).toLowerCase()], +m[1]);
+  m = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()]) return iso(+m[3], MONTHS[m[1].slice(0, 3).toLowerCase()], +m[2]);
+  return null;
+}
+
+/** ISIN check digit (Luhn over the letters-as-numbers expansion). */
+export function isValidIsin(isin: string): boolean {
+  if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) return false;
+  const digits = isin.split("").map((ch) => (/[A-Z]/.test(ch) ? String(ch.charCodeAt(0) - 55) : ch)).join("");
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9; }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
+export function validateRecord(raw: Record<string, unknown>, defaults: { confidence: number }): ExtractedRecord {
+  const notes: string[] = Array.isArray(raw.notes) ? raw.notes.map(String) : [];
+  const str = (k: string) => {
+    const v = raw[k];
+    return v === null || v === undefined || String(v).trim() === "" ? null : String(v).trim();
+  };
+  let isin = str("isin")?.toUpperCase().replace(/\s/g, "") ?? null;
+  if (isin && !isValidIsin(isin)) { notes.push(`invalid ISIN "${isin}" dropped`); isin = null; }
+  let currency = str("currency")?.toUpperCase() ?? null;
+  if (currency === "$") currency = "USD";
+  if (currency === "₪" || currency === "NIS") currency = "ILS";
+  if (currency === "€") currency = "EUR";
+  if (currency && !/^[A-Z]{3}$/.test(currency)) { notes.push(`invalid currency "${currency}" dropped`); currency = null; }
+  const as_of_date = toIsoDate(raw.as_of_date);
+  if (raw.as_of_date && !as_of_date) notes.push(`unreadable date "${String(raw.as_of_date)}"`);
+  const nums = {} as Record<(typeof NUMBER_FIELDS)[number], number | null>;
+  for (const k of NUMBER_FIELDS) {
+    nums[k] = toNumber(raw[k]);
+    if (raw[k] !== null && raw[k] !== undefined && raw[k] !== "" && nums[k] === null) notes.push(`unreadable ${k} "${String(raw[k])}"`);
+  }
+  const cls = str("asset_class");
+  const asset_class = (ASSET_CLASSES as string[]).includes(cls ?? "") ? (cls as AssetClass) : "unknown";
+  const c = Number(raw.confidence);
+  return {
+    investor_name: str("investor_name"),
+    fund_name: str("fund_name"),
+    isin,
+    admin_id: str("admin_id"),
+    currency,
+    as_of_date,
+    ...nums,
+    asset_class,
+    confidence: Number.isFinite(c) ? Math.min(1, Math.max(0, c)) : defaults.confidence,
+    source_snippet: str("source_snippet")?.slice(0, 500) ?? null,
+    notes,
+  };
+}
+
+// ---------------- table files (CSV / Excel) ----------------
+
+const ALIASES: Record<string, string[]> = {
+  investor_name: ["investor", "investor name", "client", "client name", "account holder", "holder", "shareholder",
+    "partner", "limited partner", "lp", "lp name", "beneficiary", "owner",
+    "לקוח", "שם לקוח", "שם משקיע", "משקיע", "בעל חשבון", "שם בעל החשבון"],
+  fund_name: ["fund", "fund name", "security", "security name", "instrument", "instrument name", "description",
+    "asset", "asset name", "holding", "investment", "name", "שם נכס", "שם קרן", "קרן", "נייר ערך", "שם נייר", "שם נייר ערך"],
+  isin: ["isin", "isin code", "קוד isin", "מספר נייר", "מס נייר"],
+  admin_id: ["administrator id", "admin id", "investor id", "account", "account number", "account no", "security id", "מספר חשבון"],
+  currency: ["currency", "ccy", "cur", "מטבע"],
+  as_of_date: ["as of", "as of date", "valuation date", "statement date", "date", "nav date", "period end",
+    "report date", "תאריך", "תאריך שערוך", "תאריך דוח", "תאריך ערך"],
+  nav: ["nav", "value", "market value", "valuation", "current value", "fair value", "ending balance", "closing balance",
+    "capital account", "ending capital", "net asset value", "שווי", "שווי שוק", "שווי נקי", "שווי אחזקה", "יתרה"],
+  contributions_period: ["contributions period", "contributions", "capital called", "contributions this period", "capital calls"],
+  contributions_cumulative: ["contributions cumulative", "cumulative contributions", "paid in capital", "paid in",
+    "total contributions", "contributions to date", "called to date"],
+  distributions_period: ["distributions period", "distributions", "distributions this period"],
+  distributions_cumulative: ["distributions cumulative", "cumulative distributions", "total distributions", "distributions to date"],
+  unfunded_commitment: ["unfunded commitment", "unfunded", "remaining commitment", "uncalled commitment", "uncalled capital"],
+  asset_class: ["asset class", "type", "instrument type", "security type", "asset type", "סוג נכס", "סוג", "סוג נייר"],
+};
+
+const norm = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const LOOKUP = new Map<string, string>();
+for (const [field, names] of Object.entries(ALIASES)) for (const n of names) LOOKUP.set(norm(n), field);
+
+export function mapAssetClass(text: unknown): AssetClass {
+  const t = norm(text);
+  if (!t) return "unknown";
+  if (/structured|autocall|barrier|\bnote\b|מובנ/.test(t)) return "structured_note";
+  if (/private|venture|\bpe\b|\bvc\b|real estate|closed|alternative|נדל|פרטי|הון סיכון/.test(t)) return "fund_closed";
+  if (/cash|deposit|money market|מזומן|פיקדון|עו"ש|עוש/.test(t)) return "cash";
+  if (/bond|gov|corporate|treasury|debenture|אג|אגח|אג"ח/.test(t)) return "bond";
+  if (/fund|etf|equity|stock|share|קרן|מניה|מניות|תעודת סל/.test(t)) return "fund_open";
+  return "unknown";
+}
+
+function findHeader(rows: Cell[][]): number {
+  for (let i = 0; i < Math.min(rows.length, 50); i++) {
+    const mapped = new Set(rows[i].map((c) => LOOKUP.get(norm(c))).filter(Boolean));
+    if (mapped.size >= 2 && mapped.has("nav")) return i;
+  }
+  return -1;
+}
+
+/**
+ * Reads a statement-style table. Returns [] when no recognizable header row exists
+ * (the caller then falls back to AI). Values above the header such as "Investor: X" apply to every row.
+ */
+export function parseStatementTable(rows: Cell[][], isBankFeed: boolean): ExtractedRecord[] {
+  const h = findHeader(rows);
+  if (h < 0) return [];
+  const cols = new Map<string, number>();
+  rows[h].forEach((c, j) => {
+    const f = LOOKUP.get(norm(c));
+    if (f && !cols.has(f)) cols.set(f, j);
+  });
+  const meta: Record<string, Cell> = {};
+  for (const r of rows.slice(0, h)) {
+    const cells = r.filter((c) => c !== null && c !== "");
+    if (cells.length >= 2) {
+      const f = LOOKUP.get(norm(cells[0]));
+      if (f && !(f in meta)) meta[f] = cells[1];
+    }
+  }
+  const out: ExtractedRecord[] = [];
+  for (const r of rows.slice(h + 1)) {
+    if (!r.length || r.every((c) => c === null || c === "")) {
+      if (out.length) break; // end of this table / sheet
+      continue;
+    }
+    const raw: Record<string, unknown> = { ...meta };
+    for (const [f, j] of cols) if (r[j] !== null && r[j] !== undefined && r[j] !== "") raw[f] = r[j];
+    const label = norm(raw.fund_name ?? raw.investor_name ?? "");
+    if (/^(total|grand total|subtotal|סה כ|סהכ|סך הכל)\b/.test(label)) continue;
+    if (raw.nav === undefined && raw.fund_name === undefined) continue;
+    raw.asset_class = raw.asset_class !== undefined ? mapAssetClass(raw.asset_class) : isBankFeed ? "unknown" : "fund_closed";
+    raw.source_snippet = r.filter((c) => c !== null && c !== "").join(" | ");
+    out.push(validateRecord(raw, { confidence: 1 }));
+  }
+  return out;
+}

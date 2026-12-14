@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Download, Mail, Upload } from "lucide-react";
+import { Download, FileSearch, Mail, Upload } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
 
 import { PagePlaceholder } from "@/components/page-placeholder";
@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { checkEmailNow } from "@/lib/email.functions";
+import { readFile } from "@/lib/read.functions";
 import {
   ACCEPTED_EXTENSIONS, MAX_FILE_BYTES, SOURCE_LABELS, detectSource, formatBytes,
   hasAcceptedExtension, sha256Hex, storagePath, type SourceKind,
@@ -37,10 +38,10 @@ const EMAIL_STATUS_LABELS: Record<string, string> = {
 type EmailSummary = Awaited<ReturnType<typeof checkEmailNow>>;
 
 const STATUS_LABELS: Record<string, string> = {
-  stored: "Stored",
-  extracted: "Extracted",
+  stored: "Not read yet",
+  extracted: "Read",
   needs_ai: "Needs AI",
-  failed: "Failed",
+  failed: "Couldn't read",
 };
 
 function InboxPage() {
@@ -52,6 +53,37 @@ function InboxPage() {
   const [dragOver, setDragOver] = useState(false);
   const [results, setResults] = useState<UploadResult[]>([]);
   const [checking, setChecking] = useState(false);
+  const [reading, setReading] = useState<string | null>(null);
+  const [readLog, setReadLog] = useState<string[]>([]);
+
+  /** Reads files one by one (each AI read can take a while). Without ids: every file not read yet. */
+  async function readFiles(ids?: string[]) {
+    let todo = ids;
+    if (!todo) {
+      const { data, error } = await supabase.from("raw_files").select("id").eq("status", "stored")
+        .order("received_at", { ascending: true }).limit(20);
+      if (error) { setReadLog([`Couldn't list files to read: ${error.message}`]); return; }
+      todo = data.map((d) => d.id);
+    }
+    if (todo.length === 0) return;
+    const log: string[] = [];
+    for (const id of todo) {
+      const f = files.data?.find((x) => x.id === id);
+      setReading(f?.filename ?? "file");
+      try {
+        const r = await readFile({ data: { rawFileId: id } });
+        log.push(r.ok
+          ? `${r.filename}: ${r.records} holding${r.records === 1 ? "" : "s"} read${r.method === "ai" ? " by AI" : ""}`
+          : `${r.filename}: couldn't read (${r.error})`);
+      } catch (e) {
+        log.push(`${f?.filename ?? id}: couldn't read (${e instanceof Error ? e.message : String(e)})`);
+      }
+      setReadLog([...log]);
+      await qc.invalidateQueries({ queryKey: ["raw_files"] });
+    }
+    setReading(null);
+    await qc.invalidateQueries({ queryKey: ["holdings_records"] });
+  }
   const [emailResult, setEmailResult] = useState<{ ok: true; summary: EmailSummary } | { ok: false; error: string } | null>(null);
 
   const emails = useQuery({
@@ -82,6 +114,7 @@ function InboxPage() {
         qc.invalidateQueries({ queryKey: ["email_messages"] }),
       ]);
     }
+    await readFiles();
   }
 
   const files = useQuery({
@@ -149,6 +182,7 @@ function InboxPage() {
     setBusy(false);
     if (inputRef.current) inputRef.current.value = "";
     await qc.invalidateQueries({ queryKey: ["raw_files"] });
+    if (out.some((r) => r.outcome === "stored")) await readFiles();
   }
 
   async function download(path: string, filename: string) {
@@ -273,7 +307,28 @@ function InboxPage() {
         )}
       </div>
 
-      <h2 className="mt-8 text-base font-semibold">Received files</h2>
+      {(reading || readLog.length > 0) && (
+        <div className="mt-6 rounded-lg border bg-muted/30 p-4 text-sm" aria-live="polite">
+          <div className="flex items-center gap-2 font-medium">
+            <FileSearch className="h-4 w-4" aria-hidden />
+            {reading ? `Reading ${reading}…` : "Reading finished. Results are in the Review queue."}
+          </div>
+          {readLog.length > 0 && (
+            <ul className="mt-2 space-y-0.5 text-muted-foreground">
+              {readLog.map((l, i) => <li key={i} dir="auto">{l}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="mt-8 flex flex-wrap items-center gap-2">
+        <h2 className="flex-1 text-base font-semibold">Received files</h2>
+        {canWrite && (files.data ?? []).some((f) => f.status === "stored") && (
+          <Button type="button" variant="outline" size="sm" disabled={!!reading} onClick={() => void readFiles()}>
+            Read new files
+          </Button>
+        )}
+      </div>
       {files.isLoading ? (
         <p className="mt-2 text-sm text-muted-foreground">Loading…</p>
       ) : files.error ? (
@@ -289,6 +344,7 @@ function InboxPage() {
                 <TableHead>Source</TableHead>
                 <TableHead>Received</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead><span className="sr-only">Read</span></TableHead>
                 <TableHead className="w-10"><span className="sr-only">Download</span></TableHead>
               </TableRow>
             </TableHeader>
@@ -298,7 +354,21 @@ function InboxPage() {
                   <TableCell className="max-w-72 truncate" dir="auto" title={f.filename}>{f.filename}</TableCell>
                   <TableCell>{SOURCE_LABELS[f.source]}</TableCell>
                   <TableCell className="whitespace-nowrap">{new Date(f.received_at).toLocaleString()}</TableCell>
-                  <TableCell><Badge variant="secondary">{STATUS_LABELS[f.status] ?? f.status}</Badge></TableCell>
+                  <TableCell>
+                    <Badge variant={f.status === "failed" ? "destructive" : "secondary"} title={f.note ?? ""}>
+                      {STATUS_LABELS[f.status] ?? f.status}
+                    </Badge>
+                    {f.note && f.status !== "stored" && (
+                      <div className="mt-1 max-w-56 truncate text-xs text-muted-foreground" title={f.note}>{f.note}</div>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {canWrite && (
+                      <Button variant="ghost" size="sm" disabled={!!reading} onClick={() => void readFiles([f.id])}>
+                        {f.status === "stored" ? "Read" : "Read again"}
+                      </Button>
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Button variant="ghost" size="icon" aria-label={`Download ${f.filename}`}
                       onClick={() => void download(f.storage_path, f.filename)}>
@@ -312,7 +382,8 @@ function InboxPage() {
         </div>
       )}
       <p className="mt-3 text-xs text-muted-foreground">
-        Reading the files (extracting holdings into the Review queue) comes in the next step.
+        Files are read automatically after upload or email import. Excel and CSV files with clear columns are read directly;
+        PDFs and other layouts are read by AI. Everything goes to the Review queue for ops to check.
       </p>
     </PagePlaceholder>
   );
