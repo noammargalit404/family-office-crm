@@ -18,9 +18,9 @@ export function hasAcceptedExtension(name: string): boolean {
   return ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
-/** Guess the source from the file name; ops can override it before uploading. */
-export function detectSource(filename: string): SourceKind {
-  const s = filename.toLowerCase();
+/** Guess the source from the file name (and sender, for emails); ops can override it before uploading. */
+export function detectSource(filename: string, sender = ""): SourceKind {
+  const s = `${filename} ${sender}`.toLowerCase();
   if (s.includes("sanapir") || s.includes("sanfir")) return "sanapir";
   if (s.includes("apex")) return "apex";
   return "fund_report";

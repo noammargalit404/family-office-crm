@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Download, Upload } from "lucide-react";
+import { Download, Mail, Upload } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
 
 import { PagePlaceholder } from "@/components/page-placeholder";
@@ -12,6 +12,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { checkEmailNow } from "@/lib/email.functions";
 import {
   ACCEPTED_EXTENSIONS, MAX_FILE_BYTES, SOURCE_LABELS, detectSource, formatBytes,
   hasAcceptedExtension, sha256Hex, storagePath, type SourceKind,
@@ -25,6 +26,15 @@ export const Route = createFileRoute("/_app/inbox")({
 });
 
 type UploadResult = { name: string; size: number; outcome: "stored" | "duplicate" | "error"; detail?: string };
+
+const EMAIL_STATUS_LABELS: Record<string, string> = {
+  imported: "Imported",
+  no_attachment: "No attachment: task created",
+  unsupported: "Unsupported file: task created",
+  failed: "Failed",
+};
+
+type EmailSummary = Awaited<ReturnType<typeof checkEmailNow>>;
 
 const STATUS_LABELS: Record<string, string> = {
   stored: "Stored",
@@ -41,6 +51,38 @@ function InboxPage() {
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [results, setResults] = useState<UploadResult[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [emailResult, setEmailResult] = useState<{ ok: true; summary: EmailSummary } | { ok: false; error: string } | null>(null);
+
+  const emails = useQuery({
+    queryKey: ["email_messages"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("email_messages")
+        .select("id, sender, subject, received_at, attachment_count, imported_count, status, note")
+        .order("processed_at", { ascending: false })
+        .limit(20);
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  async function onCheckEmail() {
+    setChecking(true);
+    setEmailResult(null);
+    try {
+      const summary = await checkEmailNow();
+      setEmailResult({ ok: true, summary });
+    } catch (e) {
+      setEmailResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setChecking(false);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["raw_files"] }),
+        qc.invalidateQueries({ queryKey: ["email_messages"] }),
+      ]);
+    }
+  }
 
   const files = useQuery({
     queryKey: ["raw_files"],
@@ -173,6 +215,63 @@ function InboxPage() {
           ))}
         </ul>
       )}
+
+      <div className="mt-8 rounded-lg border p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <Mail className="h-5 w-5 text-muted-foreground" aria-hidden />
+          <div className="flex-1">
+            <h2 className="text-base font-semibold">Email inbox</h2>
+            <p className="text-sm text-muted-foreground">
+              Imports PDF, Excel and CSV attachments from the connected statements mailbox (last 30 days). Emails without an attachment become a task.
+            </p>
+          </div>
+          {canWrite && (
+            <Button type="button" variant="outline" disabled={checking} onClick={() => void onCheckEmail()}>
+              {checking ? "Checking…" : "Check email now"}
+            </Button>
+          )}
+        </div>
+        {emailResult && (
+          <p role={emailResult.ok ? "status" : "alert"} className={`mt-3 text-sm ${emailResult.ok ? "" : "text-destructive"}`}>
+            {emailResult.ok
+              ? `Checked ${emailResult.summary.checked} emails: ${emailResult.summary.newEmails} new, ${emailResult.summary.filesImported} files imported, ` +
+                `${emailResult.summary.duplicates} duplicates skipped, ${emailResult.summary.tasksCreated} tasks created` +
+                (emailResult.summary.failed ? `, ${emailResult.summary.failed} failed (${emailResult.summary.errors.join("; ")})` : ".")
+              : `Email check failed: ${emailResult.error}`}
+          </p>
+        )}
+        {(emails.data ?? []).length > 0 && (
+          <div className="mt-3 rounded-md border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Email</TableHead>
+                  <TableHead>Received</TableHead>
+                  <TableHead>Files</TableHead>
+                  <TableHead>Result</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {emails.data!.map((m) => (
+                  <TableRow key={m.id}>
+                    <TableCell className="max-w-80">
+                      <div className="truncate font-medium" dir="auto" title={m.subject ?? ""}>{m.subject ?? "(no subject)"}</div>
+                      <div className="truncate text-xs text-muted-foreground" title={m.sender ?? ""}>{m.sender}</div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">{m.received_at ? new Date(m.received_at).toLocaleString() : "—"}</TableCell>
+                    <TableCell className="tabular-nums">{m.imported_count} / {m.attachment_count}</TableCell>
+                    <TableCell>
+                      <Badge variant={m.status === "failed" ? "destructive" : "secondary"} title={m.note ?? ""}>
+                        {EMAIL_STATUS_LABELS[m.status] ?? m.status}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </div>
 
       <h2 className="mt-8 text-base font-semibold">Received files</h2>
       {files.isLoading ? (
