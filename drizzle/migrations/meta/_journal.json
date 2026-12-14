@@ -8,6 +8,13 @@
       "when": 1797200216458,
       "tag": "0000_family_office_crm_v1",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797285183914,
+      "tag": "0001_email_messages",
+      "breakpoints": true
     }
   ]
 }

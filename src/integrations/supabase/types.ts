@@ -113,6 +113,52 @@ export type Database = {
         }
         Relationships: []
       }
+      email_messages: {
+        Row: {
+          attachment_count: number
+          gmail_message_id: string
+          id: string
+          imported_count: number
+          note: string | null
+          processed_at: string
+          processed_by: string | null
+          received_at: string | null
+          sender: string | null
+          status: Database["public"]["Enums"]["email_status"]
+          subject: string | null
+          thread_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          attachment_count?: number
+          gmail_message_id: string
+          id?: string
+          imported_count?: number
+          note?: string | null
+          processed_at?: string
+          processed_by?: string | null
+          received_at?: string | null
+          sender?: string | null
+          status: Database["public"]["Enums"]["email_status"]
+          subject?: string | null
+          thread_id?: string | null
+        }
+        Update: {
+          attachment_count?: number
+          gmail_message_id?: string
+          id?: string
+          imported_count?: number
+          note?: string | null
+          processed_at?: string
+          processed_by?: string | null
+          received_at?: string | null
+          sender?: string | null
+          status?: Database["public"]["Enums"]["email_status"]
+          subject?: string | null
+          thread_id?: string | null
+        }
+        Relationships: []
+      }
       entities: {
         Row: {
           created_at: string
@@ -308,6 +354,7 @@ export type Database = {
       }
       raw_files: {
         Row: {
+          email_message_id: string | null
           filename: string
           id: string
           note: string | null
@@ -320,6 +367,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          email_message_id?: string | null
           filename: string
           id?: string
           note?: string | null
@@ -331,6 +379,7 @@ export type Database = {
           storage_path: string
         }
         Update: {
+          email_message_id?: string | null
           filename?: string
           id?: string
           note?: string | null
@@ -341,7 +390,15 @@ export type Database = {
           status?: string
           storage_path?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "raw_files_email_message_id_fkey"
+            columns: ["email_message_id"]
+            isOneToOne: false
+            referencedRelation: "email_messages"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       tasks: {
         Row: {
@@ -471,6 +528,7 @@ export type Database = {
         | "entity_match"
         | "classification"
         | "dedup"
+      email_status: "imported" | "no_attachment" | "unsupported" | "failed"
       entity_type: "person" | "company" | "trust" | "household"
       record_status: "pending_ops_review" | "flagged" | "approved" | "rejected"
       source_kind: "sanapir" | "apex" | "fund_report" | "email" | "manual"
@@ -618,6 +676,7 @@ export const Constants = {
         "classification",
         "dedup",
       ],
+      email_status: ["imported", "no_attachment", "unsupported", "failed"],
       entity_type: ["person", "company", "trust", "household"],
       record_status: ["pending_ops_review", "flagged", "approved", "rejected"],
       source_kind: ["sanapir", "apex", "fund_report", "email", "manual"],
