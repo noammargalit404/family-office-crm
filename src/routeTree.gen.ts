@@ -12,12 +12,13 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
-import { Route as AppClientsRouteImport } from './routes/_app/clients'
 import { Route as AppCorrectionsRouteImport } from './routes/_app/corrections'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppReportsRouteImport } from './routes/_app/reports'
 import { Route as AppReviewRouteImport } from './routes/_app/review'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppClientsClientIdRouteImport } from './routes/_app/clients/$clientId'
+import { Route as AppClientsIndexRouteImport } from './routes/_app/clients/index'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -32,11 +33,6 @@ const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
   getParentRoute: () => rootRouteImport,
-} as any)
-const AppClientsRoute = AppClientsRouteImport.update({
-  id: '/clients',
-  path: '/clients',
-  getParentRoute: () => AppRoute,
 } as any)
 const AppCorrectionsRoute = AppCorrectionsRouteImport.update({
   id: '/corrections',
@@ -63,71 +59,87 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
+const AppClientsClientIdRoute = AppClientsClientIdRouteImport.update({
+  id: '/clients/$clientId',
+  path: '/clients/$clientId',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppClientsIndexRoute = AppClientsIndexRouteImport.update({
+  id: '/clients/',
+  path: '/clients/',
+  getParentRoute: () => AppRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
-  '/clients': typeof AppClientsRoute
   '/corrections': typeof AppCorrectionsRoute
   '/inbox': typeof AppInboxRoute
   '/reports': typeof AppReportsRoute
   '/review': typeof AppReviewRoute
   '/settings': typeof AppSettingsRoute
+  '/clients/$clientId': typeof AppClientsClientIdRoute
+  '/clients/': typeof AppClientsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
-  '/clients': typeof AppClientsRoute
   '/corrections': typeof AppCorrectionsRoute
   '/inbox': typeof AppInboxRoute
   '/reports': typeof AppReportsRoute
   '/review': typeof AppReviewRoute
   '/settings': typeof AppSettingsRoute
+  '/clients/$clientId': typeof AppClientsClientIdRoute
+  '/clients': typeof AppClientsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
-  '/_app/clients': typeof AppClientsRoute
   '/_app/corrections': typeof AppCorrectionsRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/reports': typeof AppReportsRoute
   '/_app/review': typeof AppReviewRoute
   '/_app/settings': typeof AppSettingsRoute
+  '/_app/clients/$clientId': typeof AppClientsClientIdRoute
+  '/_app/clients/': typeof AppClientsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
     | '/login'
-    | '/clients'
     | '/corrections'
     | '/inbox'
     | '/reports'
     | '/review'
     | '/settings'
+    | '/clients/$clientId'
+    | '/clients/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/login'
-    | '/clients'
     | '/corrections'
     | '/inbox'
     | '/reports'
     | '/review'
     | '/settings'
+    | '/clients/$clientId'
+    | '/clients'
   id:
     | '__root__'
     | '/'
     | '/_app'
     | '/login'
-    | '/_app/clients'
     | '/_app/corrections'
     | '/_app/inbox'
     | '/_app/reports'
     | '/_app/review'
     | '/_app/settings'
+    | '/_app/clients/$clientId'
+    | '/_app/clients/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -158,13 +170,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/_app/clients': {
-      id: '/_app/clients'
-      path: '/clients'
-      fullPath: '/clients'
-      preLoaderRoute: typeof AppClientsRouteImport
-      parentRoute: typeof AppRoute
     }
     '/_app/corrections': {
       id: '/_app/corrections'
@@ -201,25 +206,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/clients/$clientId': {
+      id: '/_app/clients/$clientId'
+      path: '/clients/$clientId'
+      fullPath: '/clients/$clientId'
+      preLoaderRoute: typeof AppClientsClientIdRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/clients/': {
+      id: '/_app/clients/'
+      path: '/clients/'
+      fullPath: '/clients/'
+      preLoaderRoute: typeof AppClientsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
 interface AppRouteChildren {
-  AppClientsRoute: typeof AppClientsRoute
   AppCorrectionsRoute: typeof AppCorrectionsRoute
   AppInboxRoute: typeof AppInboxRoute
   AppReportsRoute: typeof AppReportsRoute
   AppReviewRoute: typeof AppReviewRoute
   AppSettingsRoute: typeof AppSettingsRoute
+  AppClientsClientIdRoute: typeof AppClientsClientIdRoute
+  AppClientsIndexRoute: typeof AppClientsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
-  AppClientsRoute: AppClientsRoute,
   AppCorrectionsRoute: AppCorrectionsRoute,
   AppInboxRoute: AppInboxRoute,
   AppReportsRoute: AppReportsRoute,
   AppReviewRoute: AppReviewRoute,
   AppSettingsRoute: AppSettingsRoute,
+  AppClientsClientIdRoute: AppClientsClientIdRoute,
+  AppClientsIndexRoute: AppClientsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
