@@ -1,28 +1,28 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 
 import { PagePlaceholder } from "@/components/page-placeholder";
+import { ReviewPanel, type PanelRecord } from "@/components/review-panel";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
 import { SOURCE_LABELS } from "@/lib/files";
 import { flagLabel } from "@/lib/flags";
+import { GROUPS } from "@/lib/holdings";
+import { approve } from "@/lib/review-actions";
+import { isClean } from "@/lib/review-rules";
 
 export const Route = createFileRoute("/_app/review")({
   head: () => ({ meta: [{ title: "Review queue | Family Office CRM" }] }),
   component: ReviewPage,
 });
 
-const CLASS_LABELS: Record<string, string> = {
-  bond: "Bond",
-  structured_note: "Structured note",
-  fund_open: "Open fund / listed",
-  fund_closed: "Closed fund (PE/VC/RE)",
-  cash: "Cash",
-  unknown: "Unknown",
-};
+const CLASS_LABEL: Record<string, string> = Object.fromEntries(GROUPS.map((g) => [g.key, g.label]));
+type Filter = "attention" | "ready" | "all";
 
 function money(n: number | null, ccy: string | null) {
   if (n === null) return "—";
@@ -30,57 +30,86 @@ function money(n: number | null, ccy: string | null) {
 }
 
 function ReviewPage() {
+  const { canWrite } = useAuth();
+  const qc = useQueryClient();
   const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<Filter>("attention");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [bulk, setBulk] = useState<string | null>(null);
+
   const records = useQuery({
     queryKey: ["holdings_records", "queue"],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("holdings_records")
         .select(
-          "id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, unfunded_commitment, " +
-            "asset_class, confidence, flags, notes, source_snippet, status, created_at, " +
+          "id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, unfunded_commitment, " +
+            "asset_class, extracted_asset_class, confidence, flags, notes, source_snippet, status, created_at, " +
             "entities(display_name), raw_files(filename)",
         )
         .in("status", ["pending_ops_review", "flagged"])
         .order("created_at", { ascending: false })
         .limit(500);
       if (error) throw error;
-      return data as unknown as Array<{
-        id: string; source: keyof typeof SOURCE_LABELS; investor_name: string | null; entity_id: string | null;
-        fund_name: string | null; isin: string | null; currency: string | null; as_of_date: string | null;
-        nav: number | null; unfunded_commitment: number | null; asset_class: string; confidence: number | null;
-        flags: string[]; notes: string[]; source_snippet: string | null; status: string; created_at: string;
-        entities: { display_name: string } | null; raw_files: { filename: string } | null;
-      }>;
+      return data as unknown as (PanelRecord & { created_at: string })[];
     },
   });
 
+  const all = records.data ?? [];
+  const ready = all.filter((r) => r.status !== "flagged" && isClean(r));
+  const attention = all.filter((r) => r.status === "flagged" || !isClean(r));
   const rows = useMemo(() => {
+    const base = filter === "ready" ? ready : filter === "attention" ? attention : all;
     const q = search.trim().toLowerCase();
-    const all = records.data ?? [];
     return q
-      ? all.filter((r) =>
-          [r.investor_name, r.fund_name, r.isin, r.entities?.display_name, r.raw_files?.filename]
-            .some((v) => v?.toLowerCase().includes(q)))
-      : all;
-  }, [records.data, search]);
+      ? base.filter((r) => [r.investor_name, r.fund_name, r.isin, r.entities?.display_name, r.raw_files?.filename]
+          .some((v) => v?.toLowerCase().includes(q)))
+      : base;
+  }, [all, ready, attention, filter, search]);
+  const open = all.find((r) => r.id === openId) ?? null;
 
-  const flagged = rows.filter((r) => r.flags.length > 0).length;
+  async function approveAllReady() {
+    let done = 0;
+    const errors: string[] = [];
+    for (const r of ready) {
+      setBulk(`Approving ${done + 1} of ${ready.length}…`);
+      try { await approve(r); done++; } catch (e) { errors.push(`${r.fund_name}: ${e instanceof Error ? e.message : e}`); }
+    }
+    setBulk(errors.length ? `Approved ${done}; ${errors.length} failed: ${errors.join("; ")}` : `Approved ${done}.`);
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["holdings_records"] }),
+      qc.invalidateQueries({ queryKey: ["current_positions"] }),
+    ]);
+  }
+
+  const tab = (key: Filter, label: string, count: number) => (
+    <Button key={key} size="sm" variant={filter === key ? "default" : "outline"} onClick={() => setFilter(key)}>
+      {label} ({count})
+    </Button>
+  );
 
   return (
     <PagePlaceholder
       title="Review queue"
-      description="Holdings read from files and emails, waiting for ops to check. Nothing here reaches client reports until it is approved."
+      description="Holdings read from files and emails. Click a row to match the client, fix values and approve. Only approved holdings appear on client pages and reports."
     >
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {tab("attention", "Needs attention", attention.length)}
+        {tab("ready", "Ready to approve", ready.length)}
+        {tab("all", "All", all.length)}
         <Input placeholder="Search client, fund, ISIN or file" value={search} onChange={(e) => setSearch(e.target.value)}
-          className="max-w-xs" aria-label="Search the review queue" />
-        {records.data && (
-          <span className="text-sm text-muted-foreground">
-            {rows.length} waiting · {flagged} with something to check
-          </span>
-        )}
+          className="ml-auto max-w-xs" aria-label="Search the review queue" />
       </div>
+
+      {canWrite && filter === "ready" && ready.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
+          <span className="flex-1">These have a matched client, value, date, currency and type, and nothing flagged.</span>
+          <Button size="sm" disabled={!!bulk && bulk.startsWith("Approving")} onClick={() => void approveAllReady()}>
+            Approve all {ready.length}
+          </Button>
+        </div>
+      )}
+      {bulk && <p className="mb-3 text-sm" aria-live="polite">{bulk}</p>}
 
       {records.isLoading ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
@@ -88,14 +117,16 @@ function ReviewPage() {
         <p role="alert" className="text-sm text-destructive">Couldn't load the queue: {records.error.message}</p>
       ) : rows.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          Nothing to review. Upload a file or check email in the <Link to="/inbox" className="underline">Inbox</Link>.
+          {all.length === 0
+            ? <>Nothing to review. Upload a file or check email in the <Link to="/inbox" className="underline">Inbox</Link>.</>
+            : "Nothing in this view."}
         </div>
       ) : (
         <div className="rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Client (as written)</TableHead>
+                <TableHead>Client</TableHead>
                 <TableHead>Holding</TableHead>
                 <TableHead className="text-right">Value</TableHead>
                 <TableHead>As of</TableHead>
@@ -104,42 +135,30 @@ function ReviewPage() {
             </TableHeader>
             <TableBody>
               {rows.map((r) => (
-                <TableRow key={r.id} className="align-top">
+                <TableRow key={r.id} className="cursor-pointer align-top" onClick={() => setOpenId(r.id)}
+                  tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(r.id); }}>
                   <TableCell className="max-w-48">
-                    <div className="font-medium" dir="auto">{r.investor_name ?? "—"}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {r.entities ? (
-                        <>Matched: <Link to="/clients/$clientId" params={{ clientId: r.entity_id! }} className="underline" dir="auto">{r.entities.display_name}</Link></>
-                      ) : "Not matched yet"}
+                    <div className="font-medium" dir="auto">{r.entities?.display_name ?? r.investor_name ?? "—"}</div>
+                    <div className="text-xs text-muted-foreground" dir="auto">
+                      {r.entities ? (r.investor_name !== r.entities.display_name ? `as "${r.investor_name}"` : "") : "Not matched"}
                     </div>
                   </TableCell>
                   <TableCell className="max-w-64">
                     <div dir="auto">{r.fund_name ?? "—"}</div>
                     <div className="text-xs text-muted-foreground">
-                      {[r.isin, CLASS_LABELS[r.asset_class] ?? r.asset_class].filter(Boolean).join(" · ")}
+                      {[r.isin, CLASS_LABEL[r.asset_class]].filter(Boolean).join(" · ")}
                     </div>
-                    <div className="truncate text-xs text-muted-foreground" title={r.source_snippet ?? ""}>
-                      {SOURCE_LABELS[r.source]} · {r.raw_files?.filename ?? ""}
-                    </div>
+                    <div className="truncate text-xs text-muted-foreground">{SOURCE_LABELS[r.source]} · {r.raw_files?.filename ?? ""}</div>
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-right tabular-nums">
-                    {money(r.nav, r.currency)}
-                    {r.unfunded_commitment !== null && (
-                      <div className="text-xs text-muted-foreground">Unfunded {money(r.unfunded_commitment, r.currency)}</div>
-                    )}
-                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">{money(r.nav, r.currency)}</TableCell>
                   <TableCell className="whitespace-nowrap">{r.as_of_date ?? "—"}</TableCell>
                   <TableCell className="max-w-56">
                     <div className="flex flex-wrap gap-1">
-                      {r.flags.length === 0 ? (
-                        <Badge variant="secondary">Looks complete</Badge>
-                      ) : r.flags.map((f) => <Badge key={f} variant="outline">{flagLabel(f)}</Badge>)}
+                      {r.status === "flagged" && <Badge variant="destructive">Flagged</Badge>}
+                      {r.flags.length === 0 && r.status !== "flagged"
+                        ? <Badge variant="secondary">Ready</Badge>
+                        : r.flags.map((f) => <Badge key={f} variant="outline">{flagLabel(f)}</Badge>)}
                     </div>
-                    {r.notes.length > 0 && (
-                      <div className="mt-1 text-xs text-muted-foreground" title={r.notes.join("\n")}>
-                        {r.notes.slice(0, 2).join("; ")}{r.notes.length > 2 ? "…" : ""}
-                      </div>
-                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -147,9 +166,8 @@ function ReviewPage() {
           </Table>
         </div>
       )}
-      <p className="mt-3 text-xs text-muted-foreground">
-        Approving, correcting and matching clients from this screen comes in the next step.
-      </p>
+
+      <ReviewPanel record={open} onClose={() => setOpenId(null)} />
     </PagePlaceholder>
   );
 }

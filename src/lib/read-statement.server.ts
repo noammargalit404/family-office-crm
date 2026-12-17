@@ -9,6 +9,7 @@ import {
   ASSET_CLASSES, validateRecord, parseStatementTable, type AssetClass, type ExtractedRecord,
 } from "@/lib/extraction";
 import { normalizeName } from "@/lib/names";
+import { valueScope } from "@/lib/review-scope";
 import { readXlsx, type Cell } from "@/lib/xlsx";
 
 type Db = SupabaseClient<Database>;
@@ -186,10 +187,38 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
       for (const a of am) if (a.locked) locked.set(a.isin, a.asset_class);
     }
 
+    // Remembered manual fixes: same source + holding + same wrong value => apply the fix.
+    const scopes = records.flatMap((r) => (["nav", "as_of_date", "currency"] as const).map((f) => valueScope({ source: file.source, fund_name: r.fund_name }, f)));
+    const fixes = new Map<string, { original_value: string | null; corrected_value: string | null }>();
+    if (scopes.length) {
+      const { data: fx, error: fxErr } = await db.from("corrections")
+        .select("scope_key, original_value, corrected_value").eq("stage", "extraction").eq("status", "active")
+        .in("scope_key", [...new Set(scopes)]);
+      if (fxErr) throw fxErr;
+      for (const f of fx) fixes.set(f.scope_key, f);
+    }
+
     const rows = [];
     for (const r of records) {
+      const appliedFixes: string[] = [];
+      const navAsRead = r.nav;
+      const navFix = fixes.get(valueScope({ source: file.source, fund_name: r.fund_name }, "nav"));
+      if (navFix && r.nav !== null && navFix.original_value !== null && Number(navFix.original_value) === r.nav) {
+        r.nav = navFix.corrected_value === null ? null : Number(navFix.corrected_value);
+        appliedFixes.push(`value fixed from memory (${navFix.original_value} → ${navFix.corrected_value ?? "empty"})`);
+      }
+      const dateFix = fixes.get(valueScope({ source: file.source, fund_name: r.fund_name }, "as_of_date"));
+      if (dateFix && dateFix.original_value === r.as_of_date) {
+        r.as_of_date = dateFix.corrected_value;
+        appliedFixes.push(`date fixed from memory (${dateFix.original_value ?? "empty"} → ${dateFix.corrected_value ?? "empty"})`);
+      }
+      const ccyFix = fixes.get(valueScope({ source: file.source, fund_name: r.fund_name }, "currency"));
+      if (ccyFix && ccyFix.original_value === r.currency) {
+        r.currency = ccyFix.corrected_value;
+        appliedFixes.push(`currency fixed from memory (${ccyFix.original_value ?? "empty"} → ${ccyFix.corrected_value ?? "empty"})`);
+      }
       const entityId = await linkClient(db, r.investor_name);
-      const notes = [...r.notes];
+      const notes = [...r.notes, ...appliedFixes];
       let cls = r.asset_class;
       const lockedCls = r.isin ? locked.get(r.isin) : undefined;
       if (lockedCls && lockedCls !== cls) {
@@ -228,7 +257,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
         unfunded_commitment: r.unfunded_commitment,
         asset_class: cls,
         extracted_asset_class: r.asset_class,
-        extracted_nav: r.nav,
+        extracted_nav: navAsRead,
         confidence: Math.round(r.confidence * 100) / 100,
         flags,
         notes,
