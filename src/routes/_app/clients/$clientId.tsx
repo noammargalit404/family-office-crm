@@ -3,6 +3,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { ClientHoldings } from "@/components/client-holdings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,7 +52,9 @@ function ClientDetailPage() {
         {ENTITY_TYPE_LABELS[c.type]} · added {new Date(c.created_at).toLocaleDateString()}
       </p>
 
-      <h2 className="mt-8 text-base font-semibold">Names used for this client</h2>
+      <ClientHoldings clientId={c.id} />
+
+      <h2 className="mt-10 text-base font-semibold">Names used for this client</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         Statements that use a confirmed name are linked to this client automatically. A rejected name is never suggested for this client again.
       </p>
