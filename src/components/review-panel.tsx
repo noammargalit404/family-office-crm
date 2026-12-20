@@ -17,8 +17,8 @@ import { flagLabel } from "@/lib/flags";
 import { GROUPS } from "@/lib/holdings";
 import { suggestClients } from "@/lib/names";
 import {
-  approve, createClientAndLink, linkClient, reject, rejectSuggestion, setAssetClass, setCurrency, setDate, setValue,
-  toggleFlagged, type QueueRecord,
+  approve, createClientAndLink, linkClient, reject, rejectSuggestion, restoreRejected, setAssetClass, setCurrency, setDate,
+  setValue, toggleFlagged, undoApproval, type QueueRecord,
 } from "@/lib/review-actions";
 import { approvalBlockers } from "@/lib/review-rules";
 
@@ -79,6 +79,8 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
 
   if (!record) return null;
   const r = record;
+  const decided = r.status === "approved" || r.status === "rejected";
+  const editable = canWrite && !decided;
   const nameOf = (id: string) => clients.data?.find((c) => c.id === id)?.display_name ?? "client";
   const blockers = approvalBlockers(r);
 
@@ -142,7 +144,7 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
             </p>
             {r.entity_id ? (
               <p>Matched to <span className="font-medium" dir="auto">{r.entities?.display_name ?? nameOf(r.entity_id)}</span></p>
-            ) : canWrite && r.investor_name ? (
+            ) : editable && r.investor_name ? (
               <div className="space-y-3">
                 {suggestions.length > 0 && (
                   <div className="space-y-1">
@@ -200,7 +202,7 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <Label className="text-xs" htmlFor="rv-nav">Value</Label>
-                <Input id="rv-nav" inputMode="decimal" value={nav} disabled={!canWrite || busy} onChange={(e) => setNav(e.target.value)}
+                <Input id="rv-nav" inputMode="decimal" value={nav} disabled={!editable || busy} onChange={(e) => setNav(e.target.value)}
                   onBlur={() => void run(() => setValue(r, numOrNull(nav)))} />
                 {r.extracted_nav !== null && r.extracted_nav !== r.nav && (
                   <p className="mt-1 text-xs text-muted-foreground">File said {r.extracted_nav.toLocaleString("en-US")}</p>
@@ -208,17 +210,17 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
               </div>
               <div>
                 <Label className="text-xs" htmlFor="rv-ccy">Currency</Label>
-                <Input id="rv-ccy" maxLength={3} value={ccy} disabled={!canWrite || busy} onChange={(e) => setCcy(e.target.value.toUpperCase())}
+                <Input id="rv-ccy" maxLength={3} value={ccy} disabled={!editable || busy} onChange={(e) => setCcy(e.target.value.toUpperCase())}
                   onBlur={() => void run(() => setCurrency(r, ccy))} />
               </div>
               <div>
                 <Label className="text-xs" htmlFor="rv-date">Valuation date</Label>
-                <Input id="rv-date" type="date" value={date} disabled={!canWrite || busy} onChange={(e) => setDateVal(e.target.value)}
+                <Input id="rv-date" type="date" value={date} disabled={!editable || busy} onChange={(e) => setDateVal(e.target.value)}
                   onBlur={() => void run(() => setDate(r, date || null))} />
               </div>
               <div>
                 <Label className="text-xs">Asset type</Label>
-                <Select value={r.asset_class} disabled={!canWrite || busy}
+                <Select value={r.asset_class} disabled={!editable || busy}
                   onValueChange={(v) => void run(() => setAssetClass(r, v as AssetClass))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
@@ -245,8 +247,23 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
 
           {error && <p role="alert" className="text-destructive">{error}</p>}
 
+          {/* ---------- undo for decided holdings ---------- */}
+          {canWrite && decided && (
+            <section className="space-y-2 border-t pt-4">
+              <p className="text-xs text-muted-foreground">
+                {r.status === "approved"
+                  ? "This holding is approved and shown on the client's page and reports. Undoing sends it back to the review queue so you can fix it."
+                  : "This holding was rejected. Restoring sends it back to the review queue."}
+              </p>
+              <Button variant="outline" disabled={busy}
+                onClick={() => void run(() => (r.status === "approved" ? undoApproval(r.id) : restoreRejected(r.id)), true)}>
+                {r.status === "approved" ? "Undo approval" : "Restore to review"}
+              </Button>
+            </section>
+          )}
+
           {/* ---------- decision ---------- */}
-          {canWrite && (
+          {editable && (
             <section className="space-y-3 border-t pt-4">
               {blockers.length > 0 && (
                 <p className="text-xs text-muted-foreground">Before approving: {blockers.join(" · ")}</p>

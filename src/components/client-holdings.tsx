@@ -1,13 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
 import type { AssetClass } from "@/lib/extraction";
 import { SOURCE_LABELS, type SourceKind } from "@/lib/files";
 import { flagLabel } from "@/lib/flags";
 import { formatTotals, groupHoldings, type HoldingLike } from "@/lib/holdings";
+import { undoApproval } from "@/lib/review-actions";
 
 type Row = HoldingLike & {
   source: SourceKind | null;
@@ -26,7 +30,43 @@ function lagDays(r: Row): number | null {
   return r.as_of_date ? Math.floor((Date.now() - Date.parse(r.as_of_date)) / 86_400_000) : null;
 }
 
+function UndoButton({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!confirming) {
+    return <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setConfirming(true)}>Undo approval</Button>;
+  }
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex gap-1">
+        <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              await undoApproval(id);
+              await Promise.all([
+                qc.invalidateQueries({ queryKey: ["current_positions"] }),
+                qc.invalidateQueries({ queryKey: ["holdings_records"] }),
+              ]);
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e));
+              setBusy(false);
+            }
+          }}>
+          {busy ? "Undoing…" : "Back to review"}
+        </Button>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+      </div>
+      {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+    </div>
+  );
+}
+
 function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
+  const { canWrite } = useAuth();
   const { groups, totals } = groupHoldings(rows);
   return (
     <div className="space-y-4">
@@ -52,6 +92,7 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
                 <TableHead>Source</TableHead>
                 <TableHead>As of</TableHead>
                 <TableHead className="text-right">Value</TableHead>
+                {!pending && canWrite && <TableHead><span className="sr-only">Undo</span></TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -79,6 +120,7 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
                         <div className="text-xs text-muted-foreground">Unfunded {money(r.unfunded_commitment, r.currency)}</div>
                       )}
                     </TableCell>
+                    {!pending && canWrite && <TableCell className="text-right"><UndoButton id={r.id} /></TableCell>}
                   </TableRow>
                 );
               })}

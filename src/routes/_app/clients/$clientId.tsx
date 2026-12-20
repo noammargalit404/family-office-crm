@@ -81,7 +81,7 @@ function ClientDetailPage() {
                 <TableCell className="text-muted-foreground">{a.source === "canonical" ? "Client name" : a.source ?? "—"}</TableCell>
                 <TableCell>
                   <Badge variant={a.status === "confirmed" ? "secondary" : "outline"}>
-                    {a.status === "confirmed" ? "Confirmed" : "Rejected"}
+                    {a.status === "confirmed" ? "Confirmed" : a.status === "rejected" ? "Not this client" : "Unlinked"}
                   </Badge>
                 </TableCell>
               </TableRow>

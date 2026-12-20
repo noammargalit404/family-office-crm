@@ -167,3 +167,93 @@ export async function toggleFlagged(r: QueueRecord) {
     status: r.status === "flagged" ? "pending_ops_review" : "flagged",
   }).eq("id", r.id)).error);
 }
+
+// ---------------- undo ----------------
+
+const RECORD_COLUMNS =
+  "id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, asset_class, extracted_asset_class, flags, notes, status";
+
+const stamp = () => new Date().toISOString().slice(0, 16).replace("T", " ");
+
+/** Takes an approval back: the holding returns to the review queue and leaves client pages and reports. */
+export async function undoApproval(recordId: string) {
+  const { data, error } = await supabase.from("holdings_records").select(RECORD_COLUMNS).eq("id", recordId).single();
+  fail(error);
+  const r = data as QueueRecord;
+  if (r.status !== "approved") throw new Error("This holding is not approved");
+  const flags = recomputeFlags({ ...r, source: r.source });
+  fail((await supabase.from("holdings_records").update({
+    status: "pending_ops_review", approved_by: null, approved_at: null, flags,
+    notes: [...r.notes, `approval undone by ops (${stamp()})`],
+  }).eq("id", recordId)).error);
+}
+
+/** Brings a rejected holding back to the review queue. */
+export async function restoreRejected(recordId: string) {
+  const { data, error } = await supabase.from("holdings_records").select(RECORD_COLUMNS).eq("id", recordId).single();
+  fail(error);
+  const r = data as QueueRecord;
+  if (r.status !== "rejected") throw new Error("This holding is not rejected");
+  fail((await supabase.from("holdings_records").update({
+    status: "pending_ops_review", flags: recomputeFlags({ ...r, source: r.source }),
+    notes: [...r.notes, `restored by ops (${stamp()})`],
+  }).eq("id", recordId)).error);
+}
+
+export type CorrectionRow = {
+  id: number;
+  stage: Stage;
+  scope_key: string;
+  original_value: string | null;
+  corrected_value: string | null;
+  status: string;
+};
+
+/**
+ * Revokes a fix so it is no longer applied:
+ * - client name confirmed: the name is unlinked from the client (status 'revoked'), and holdings still
+ *   waiting for review that were linked through it go back to "Client not matched";
+ * - "not this client": the client can be suggested for that name again;
+ * - value / date / currency fix: no longer applied to new files;
+ * - asset type: the Asset Master lock for that ISIN is released.
+ * Holdings that were already approved are not changed; use "Undo approval" for those.
+ */
+export async function revokeCorrection(c: CorrectionRow): Promise<string> {
+  if (c.status !== "active") throw new Error("Only fixes that are in use can be revoked");
+  let effect = "It will no longer be applied to new files.";
+
+  if (c.stage === "entity_match") {
+    const notMatch = c.scope_key.match(/^(.*)\|not:(.+)$/);
+    if (notMatch) {
+      const [, key, entityId] = notMatch;
+      fail((await supabase.from("entity_aliases").update({ status: "revoked" })
+        .eq("alias_key", key).eq("entity_id", entityId).eq("status", "rejected")).error);
+      effect = "That client can be suggested for this name again.";
+    } else if (c.corrected_value) {
+      const entityId = c.corrected_value;
+      const key = c.scope_key;
+      const { data: alias, error } = await supabase.from("entity_aliases")
+        .select("id, source").eq("alias_key", key).eq("entity_id", entityId).maybeSingle();
+      fail(error);
+      if (alias?.source === "canonical") throw new Error("This is the client's own name and can't be unlinked");
+      if (alias) fail((await supabase.from("entity_aliases").update({ status: "revoked" }).eq("id", alias.id)).error);
+      const { data: waiting, error: wErr } = await supabase.from("holdings_records").select(RECORD_COLUMNS)
+        .eq("entity_id", entityId).in("status", ["pending_ops_review", "flagged"]);
+      fail(wErr);
+      let unlinked = 0;
+      for (const r of (waiting ?? []) as QueueRecord[]) {
+        if (r.investor_name && normalizeName(r.investor_name).exactKey === key) {
+          await saveRecord(r, { entity_id: null }, `client match undone by ops (${stamp()})`);
+          unlinked++;
+        }
+      }
+      effect = `Future files with this name will need matching again.${unlinked ? ` ${unlinked} waiting holding${unlinked === 1 ? " was" : "s were"} unlinked.` : ""}`;
+    }
+  } else if (c.stage === "classification") {
+    fail((await supabase.from("asset_master").update({ locked: false }).eq("isin", c.scope_key)).error);
+    effect = "The asset type for this ISIN is no longer locked.";
+  }
+
+  fail((await supabase.from("corrections").update({ status: "revoked" }).eq("id", c.id)).error);
+  return effect;
+}
