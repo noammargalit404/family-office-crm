@@ -9,6 +9,8 @@ import {
   ASSET_CLASSES, validateRecord, parseStatementTable, type AssetClass, type ExtractedRecord,
 } from "@/lib/extraction";
 import { normalizeName } from "@/lib/names";
+import { previousApproved } from "@/lib/previous-value";
+import { jumpFlag } from "@/lib/review-rules";
 import { valueScope } from "@/lib/review-scope";
 import { readXlsx, type Cell } from "@/lib/xlsx";
 
@@ -239,6 +241,11 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
       else if (cls === "bond" && r.fund_name && STRUCTURED_NOTE_WORDS.test(r.fund_name)) flags.push("possible_structured_note");
       if (r.confidence < 0.8) flags.push(`low_confidence_${r.confidence.toFixed(2)}`);
       if (!r.currency) flags.push("missing_currency");
+      if (entityId && r.nav !== null) {
+        const prev = await previousApproved(db, { entity_id: entityId, isin: r.isin, fund_name: r.fund_name });
+        const j = jumpFlag(r.nav, r.currency, prev);
+        if (j) flags.push(j);
+      }
       rows.push({
         raw_file_id: rawFileId,
         source: file.source,
