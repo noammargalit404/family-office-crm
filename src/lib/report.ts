@@ -22,8 +22,8 @@ export type ReportPosition = {
 export type SectionKey = "bank" | "alternatives" | "notes";
 
 export const SECTIONS: { key: SectionKey; title: string; subtitle: string }[] = [
-  { key: "bank", title: "Bank and custody positions", subtitle: "Daily figures from the bank feed" },
-  { key: "alternatives", title: "Closed, alternative and external funds", subtitle: "Private equity, venture, real estate, private credit and funds held outside the bank, at their latest reported valuation" },
+  { key: "bank", title: "Bank and custody, updated daily", subtitle: "Holdings reported by the bank feed" },
+  { key: "alternatives", title: "Funds and statements outside the bank, valued periodically", subtitle: "Holdings reported by fund administrators and other statements, including private equity, venture, real estate and private credit, at their latest reported valuation" },
   { key: "notes", title: "Structured notes", subtitle: "At the latest available valuation" },
 ];
 
@@ -38,6 +38,8 @@ export type ReportSection = {
   title: string;
   subtitle: string;
   items: ReportPosition[];
+  /** The section's holdings grouped by investment type (cash, bonds, listed funds…). */
+  groups: ReturnType<typeof groupHoldings<ReportPosition>>["groups"];
   totals: Totals;
   oldest: string | null;
   newest: string | null;
@@ -62,7 +64,7 @@ export function buildReport(positions: ReportPosition[], include: Record<Section
     .map((s) => {
       const items = used.filter((p) => sectionOf(p) === s.key).sort((a, b) => (b.nav ?? 0) - (a.nav ?? 0));
       const dates = items.map((p) => p.as_of_date).filter((d): d is string => !!d).sort();
-      return { ...s, items, totals: sum(items), oldest: dates[0] ?? null, newest: dates.at(-1) ?? null };
+      return { ...s, items, groups: groupHoldings(items).groups, totals: sum(items), oldest: dates[0] ?? null, newest: dates.at(-1) ?? null };
     })
     .filter((s) => s.items.length > 0);
   return { sections, totals: sum(used), allocation: groupHoldings(used).groups, holdings: used.length };
