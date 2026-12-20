@@ -153,7 +153,7 @@ async function importOne(db: Db, id: string, summary: ImportSummary) {
       : decodeBase64Url((await gmail<{ data: string }>(
           `/users/me/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(att.attachmentId!)}`,
         )).data);
-    const blob = new Blob([bytes], { type: att.mimeType });
+    const blob = new Blob([Uint8Array.from(bytes).buffer], { type: att.mimeType });
     const sha = await sha256Hex(blob);
 
     const { data: existing, error: existingError } = await db

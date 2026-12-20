@@ -41,7 +41,9 @@ describe("suggestClients", () => {
   });
 
   it("never suggests a pair ops rejected", () => {
-    const rejected = [{ ...clients[0], rejectedKeys: ["cohen davd|"] }];
+    const first = clients[0];
+    if (!first) throw new Error("Expected a client fixture");
+    const rejected = [{ ...first, rejectedKeys: ["cohen davd|"] }];
     expect(suggestClients("Davd Cohen", rejected)).toEqual([]);
   });
 

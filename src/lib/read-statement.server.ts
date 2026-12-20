@@ -158,7 +158,7 @@ async function linkClient(db: Db, investor: string | null): Promise<string | nul
     .eq("alias_key", normalizeName(investor).exactKey).eq("status", "confirmed");
   if (error) throw error;
   const ids = [...new Set(data.map((d) => d.entity_id))];
-  return ids.length === 1 ? ids[0] : null; // several clients with the same name: ops decides
+  return ids.length === 1 ? (ids[0] ?? null) : null; // several clients with the same name: ops decides
 }
 
 export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult> {

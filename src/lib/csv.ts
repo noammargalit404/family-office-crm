@@ -28,7 +28,7 @@ function sniff(sample: string): string {
 
 export function parseCsv(text: string): Cell[][] {
   const d = sniff(text.slice(0, 4096));
-  const rows: Cell[][] = [];
+  const rows: string[][] = [];
   let row: string[] = [];
   let cur = "";
   let quoted = false;

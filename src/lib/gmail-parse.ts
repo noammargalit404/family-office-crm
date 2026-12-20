@@ -40,8 +40,8 @@ export function findAttachments(part: GmailPart | undefined): AttachmentRef[] {
           filename: part.filename,
           mimeType: part.mimeType ?? "application/octet-stream",
           size: part.body?.size ?? 0,
-          attachmentId: part.body?.attachmentId,
-          data: part.body?.data,
+          ...(part.body?.attachmentId ? { attachmentId: part.body.attachmentId } : {}),
+          ...(part.body?.data ? { data: part.body.data } : {}),
         }]
       : [];
   return [...own, ...(part.parts ?? []).flatMap(findAttachments)];

@@ -45,9 +45,9 @@ const HE: Record<string, string> = {
 /** Consonant skeleton so Hebrew and Latin spellings can be compared (כהן ~ Cohen ~ Kohen). */
 export function skeleton(token: string): string {
   let s = token;
-  for (const [a, b] of [["tz", "ts"], ["ph", "p"], ["kh", "h"], ["ch", "h"], ["sh", "s"]]) s = s.split(a).join(b);
+  for (const [a, b] of [["tz", "ts"], ["ph", "p"], ["kh", "h"], ["ch", "h"], ["sh", "s"]] as const) s = s.split(a).join(b);
   s = s.split("x").join("ks").replace(/[cq]/g, "k").replace(/f/g, "p").replace(/w/g, "v");
-  s = [...s].map((c) => (c in HE ? HE[c] : c)).join("");
+  s = [...s].map((c) => (c in HE ? (HE[c] ?? "") : c)).join("");
   return s.replace(/[aeiouy]/g, "").replace(/(.)\1+/g, "$1");
 }
 

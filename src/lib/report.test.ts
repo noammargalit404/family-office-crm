@@ -24,8 +24,8 @@ describe("report", () => {
       p("vc", "fund_closed", "apex", 200, "2026-06-30"),
     ], all);
     expect(r.sections.map((s) => s.key)).toEqual(["bank", "alternatives"]);
-    expect(r.sections[1].totals).toEqual({ USD: 500 });
-    expect(r.sections[1].oldest).toBe("2026-06-30");
+    expect(r.sections[1]?.totals).toEqual({ USD: 500 });
+    expect(r.sections[1]?.oldest).toBe("2026-06-30");
     expect(r.totals).toEqual({ USD: 600 });
     expect(r.allocation.map((g) => g.key)).toEqual(["bond", "fund_closed"]);
   });
@@ -37,7 +37,7 @@ describe("report", () => {
       p("pe", "fund_closed", "apex", 30),
     ], all);
     expect(r.sections).toHaveLength(1);
-    expect(r.sections[0].groups.map((g) => [g.key, g.totals.USD])).toEqual([["cash", 10], ["fund_open", 50], ["fund_closed", 30]]);
+    expect(r.sections[0]?.groups.map((g) => [g.key, g.totals["USD"]])).toEqual([["cash", 10], ["fund_open", 50], ["fund_closed", 30]]);
   });
 
   it("leaves excluded sections out of the totals too", () => {

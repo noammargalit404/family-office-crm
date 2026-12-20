@@ -68,13 +68,19 @@ export function toIsoDate(v: unknown): string | null {
   }
   const s = String(v).trim();
   let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (m) return iso(+m[1], +m[2], +m[3]);
+  if (m) return iso(Number(m[1]), Number(m[2]), Number(m[3]));
   m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
-  if (m) return iso(+m[3], +m[2], +m[1]); // day first
+  if (m) return iso(Number(m[3]), Number(m[2]), Number(m[1])); // day first
   m = s.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})$/);
-  if (m && MONTHS[m[2].slice(0, 3).toLowerCase()]) return iso(+m[3], MONTHS[m[2].slice(0, 3).toLowerCase()], +m[1]);
+  if (m) {
+    const month = MONTHS[(m[2] ?? "").slice(0, 3).toLowerCase()];
+    if (month !== undefined) return iso(Number(m[3]), month, Number(m[1]));
+  }
   m = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/);
-  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()]) return iso(+m[3], MONTHS[m[1].slice(0, 3).toLowerCase()], +m[2]);
+  if (m) {
+    const month = MONTHS[(m[1] ?? "").slice(0, 3).toLowerCase()];
+    if (month !== undefined) return iso(Number(m[3]), month, Number(m[2]));
+  }
   return null;
 }
 
@@ -92,7 +98,7 @@ export function isValidIsin(isin: string): boolean {
 }
 
 export function validateRecord(raw: Record<string, unknown>, defaults: { confidence: number }): ExtractedRecord {
-  const notes: string[] = Array.isArray(raw.notes) ? raw.notes.map(String) : [];
+  const notes: string[] = Array.isArray(raw["notes"]) ? raw["notes"].map(String) : [];
   const str = (k: string) => {
     const v = raw[k];
     return v === null || v === undefined || String(v).trim() === "" ? null : String(v).trim();
@@ -104,8 +110,8 @@ export function validateRecord(raw: Record<string, unknown>, defaults: { confide
   if (currency === "₪" || currency === "NIS") currency = "ILS";
   if (currency === "€") currency = "EUR";
   if (currency && !/^[A-Z]{3}$/.test(currency)) { notes.push(`invalid currency "${currency}" dropped`); currency = null; }
-  const as_of_date = toIsoDate(raw.as_of_date);
-  if (raw.as_of_date && !as_of_date) notes.push(`unreadable date "${String(raw.as_of_date)}"`);
+  const as_of_date = toIsoDate(raw["as_of_date"]);
+  if (raw["as_of_date"] && !as_of_date) notes.push(`unreadable date "${String(raw["as_of_date"])}"`);
   const nums = {} as Record<(typeof NUMBER_FIELDS)[number], number | null>;
   for (const k of NUMBER_FIELDS) {
     nums[k] = toNumber(raw[k]);
@@ -113,7 +119,7 @@ export function validateRecord(raw: Record<string, unknown>, defaults: { confide
   }
   const cls = str("asset_class");
   const asset_class = (ASSET_CLASSES as string[]).includes(cls ?? "") ? (cls as AssetClass) : "unknown";
-  const c = Number(raw.confidence);
+  const c = Number(raw["confidence"]);
   return {
     investor_name: str("investor_name"),
     fund_name: str("fund_name"),
@@ -170,7 +176,9 @@ export function mapAssetClass(text: unknown): AssetClass {
 
 function findHeader(rows: Cell[][]): number {
   for (let i = 0; i < Math.min(rows.length, 50); i++) {
-    const mapped = new Set(rows[i].map((c) => LOOKUP.get(norm(c))).filter(Boolean));
+    const row = rows[i];
+    if (!row) continue;
+    const mapped = new Set(row.map((c) => LOOKUP.get(norm(c))).filter(Boolean));
     if (mapped.size >= 2 && mapped.has("nav")) return i;
   }
   return -1;
@@ -184,7 +192,9 @@ export function parseStatementTable(rows: Cell[][], isBankFeed: boolean): Extrac
   const h = findHeader(rows);
   if (h < 0) return [];
   const cols = new Map<string, number>();
-  rows[h].forEach((c, j) => {
+  const header = rows[h];
+  if (!header) return [];
+  header.forEach((c, j) => {
     const f = LOOKUP.get(norm(c));
     if (f && !cols.has(f)) cols.set(f, j);
   });
@@ -193,7 +203,8 @@ export function parseStatementTable(rows: Cell[][], isBankFeed: boolean): Extrac
     const cells = r.filter((c) => c !== null && c !== "");
     if (cells.length >= 2) {
       const f = LOOKUP.get(norm(cells[0]));
-      if (f && !(f in meta)) meta[f] = cells[1];
+      const value = cells[1];
+      if (f && value !== undefined && !(f in meta)) meta[f] = value;
     }
   }
   const out: ExtractedRecord[] = [];
@@ -203,12 +214,15 @@ export function parseStatementTable(rows: Cell[][], isBankFeed: boolean): Extrac
       continue;
     }
     const raw: Record<string, unknown> = { ...meta };
-    for (const [f, j] of cols) if (r[j] !== null && r[j] !== undefined && r[j] !== "") raw[f] = r[j];
-    const label = norm(raw.fund_name ?? raw.investor_name ?? "");
+    for (const [f, j] of cols) {
+      const value = r[j];
+      if (value !== null && value !== undefined && value !== "") raw[f] = value;
+    }
+    const label = norm(raw["fund_name"] ?? raw["investor_name"] ?? "");
     if (/^(total|grand total|subtotal|סה כ|סהכ|סך הכל)\b/.test(label)) continue;
-    if (raw.nav === undefined && raw.fund_name === undefined) continue;
-    raw.asset_class = raw.asset_class !== undefined ? mapAssetClass(raw.asset_class) : isBankFeed ? "unknown" : "fund_closed";
-    raw.source_snippet = r.filter((c) => c !== null && c !== "").join(" | ");
+    if (raw["nav"] === undefined && raw["fund_name"] === undefined) continue;
+    raw["asset_class"] = raw["asset_class"] !== undefined ? mapAssetClass(raw["asset_class"]) : isBankFeed ? "unknown" : "fund_closed";
+    raw["source_snippet"] = r.filter((c) => c !== null && c !== "").join(" | ");
     out.push(validateRecord(raw, { confidence: 1 }));
   }
   return out;
