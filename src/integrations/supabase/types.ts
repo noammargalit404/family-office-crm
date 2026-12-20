@@ -514,7 +514,7 @@ export type Database = {
       is_staff: { Args: Record<PropertyKey, never>; Returns: boolean }
     }
     Enums: {
-      alias_status: "confirmed" | "rejected"
+      alias_status: "confirmed" | "rejected" | "revoked"
       app_role: "admin" | "ops" | "rm" | "viewer"
       asset_class:
         | "bond"
@@ -660,7 +660,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      alias_status: ["confirmed", "rejected"],
+      alias_status: ["confirmed", "rejected", "revoked"],
       app_role: ["admin", "ops", "rm", "viewer"],
       asset_class: [
         "bond",

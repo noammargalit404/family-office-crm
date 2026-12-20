@@ -1,0 +1,1 @@
+alter type public.alias_status add value if not exists 'revoked';

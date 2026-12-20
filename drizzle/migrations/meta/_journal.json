@@ -15,6 +15,13 @@
       "when": 1797285183914,
       "tag": "0001_email_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797804350338,
+      "tag": "0002_add_revoked_alias_status",
+      "breakpoints": true
     }
   ]
 }
