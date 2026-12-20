@@ -20,6 +20,7 @@ import {
   approve, createClientAndLink, linkClient, reject, rejectSuggestion, restoreRejected, setAssetClass, setCurrency, setDate,
   setValue, toggleFlagged, undoApproval, type QueueRecord,
 } from "@/lib/review-actions";
+import { previousApproved } from "@/lib/previous-value";
 import { approvalBlockers } from "@/lib/review-rules";
 
 export type PanelRecord = QueueRecord & {
@@ -67,6 +68,12 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
     setError(null);
     setRejectReason("");
   }, [record?.id, record?.nav, record?.currency, record?.as_of_date, record?.investor_name]);
+
+  const previous = useQuery({
+    queryKey: ["holdings_records", "previous", record?.id, record?.entity_id, record?.isin, record?.fund_name],
+    enabled: !!record?.entity_id,
+    queryFn: () => previousApproved(supabase, record!),
+  });
 
   const suggestions = useMemo(() => {
     if (!record?.investor_name || record.entity_id || !clients.data) return [];
@@ -230,6 +237,15 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
                 {r.isin && <p className="mt-1 text-xs text-muted-foreground">Locked for {r.isin} in every future file</p>}
               </div>
             </div>
+            {previous.data && (
+              <p className="text-xs text-muted-foreground">
+                Last approved value: {previous.data.nav.toLocaleString("en-US")} {previous.data.currency ?? ""}
+                {previous.data.as_of_date ? ` (as of ${previous.data.as_of_date})` : ""}
+                {r.nav !== null && previous.data.nav !== 0 && (!r.currency || !previous.data.currency || r.currency === previous.data.currency)
+                  ? `, change ${((r.nav / previous.data.nav - 1) * 100).toFixed(1)}%`
+                  : ""}
+              </p>
+            )}
             {r.unfunded_commitment !== null && (
               <p className="text-xs text-muted-foreground">Unfunded commitment: {r.unfunded_commitment.toLocaleString("en-US")} {r.currency ?? ""}</p>
             )}

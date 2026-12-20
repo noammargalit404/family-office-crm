@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { suggestClients } from "./names";
-import { approvalBlockers, isClean, recomputeFlags, type ReviewRecord } from "./review-rules";
+import { approvalBlockers, isClean, jumpFlag, recomputeFlags, type ReviewRecord } from "./review-rules";
 
 const base: ReviewRecord = {
   entity_id: "e1", nav: 100, as_of_date: "2026-12-10", currency: "USD", asset_class: "bond",
@@ -25,6 +25,23 @@ describe("review rules", () => {
     expect(approvalBlockers(base)).toEqual([]);
     expect(isClean(base)).toBe(true);
     expect(isClean({ ...base, flags: ["low_confidence_0.60"] })).toBe(false);
+  });
+});
+
+describe("value jump", () => {
+  it("flags moves above 25% in either direction, same currency only", () => {
+    expect(jumpFlag(140, "USD", { nav: 100, currency: "USD" })).toBe("nav_jump_+40pct");
+    expect(jumpFlag(60, "USD", { nav: 100, currency: "USD" })).toBe("nav_jump_-40pct");
+    expect(jumpFlag(120, "USD", { nav: 100, currency: "USD" })).toBeNull();
+    expect(jumpFlag(200, "EUR", { nav: 100, currency: "USD" })).toBeNull();
+    expect(jumpFlag(200, "USD", null)).toBeNull();
+  });
+
+  it("recalculates the jump only when the previous value is given", () => {
+    const r = { ...base, nav: 200, flags: ["nav_jump_+10pct"] };
+    expect(recomputeFlags(r, today)).toContain("nav_jump_+10pct");
+    expect(recomputeFlags(r, today, { nav: 100, currency: "USD" })).toContain("nav_jump_+100pct");
+    expect(recomputeFlags(r, today, null)).not.toContain("nav_jump_+10pct");
   });
 });
 

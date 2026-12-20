@@ -8,6 +8,7 @@ import type { AssetClass } from "./extraction";
 import { normalizeName } from "./names";
 import { recomputeFlags, approvalBlockers } from "./review-rules";
 import { valueScope } from "./review-scope";
+import { previousApproved } from "./previous-value";
 
 type Stage = Database["public"]["Enums"]["correction_stage"];
 type EntityType = Database["public"]["Enums"]["entity_type"];
@@ -47,9 +48,15 @@ async function recordCorrection(stage: Stage, scope: string, original: unknown, 
 }
 
 
+/** Flags for a holding, including the value-jump check against the last approved value. */
+async function flagsFor(r: QueueRecord): Promise<string[]> {
+  const previous = await previousApproved(supabase, r);
+  return recomputeFlags({ ...r, source: r.source }, new Date(), previous);
+}
+
 async function saveRecord(r: QueueRecord, patch: Partial<QueueRecord>, note?: string) {
   const next = { ...r, ...patch };
-  const flags = recomputeFlags({ ...next, source: next.source });
+  const flags = await flagsFor(next);
   const notes = note ? [...next.notes, note] : next.notes;
   fail((await supabase.from("holdings_records").update({ ...patch, flags, notes }).eq("id", r.id)).error);
 }
@@ -181,7 +188,7 @@ export async function undoApproval(recordId: string) {
   fail(error);
   const r = data as QueueRecord;
   if (r.status !== "approved") throw new Error("This holding is not approved");
-  const flags = recomputeFlags({ ...r, source: r.source });
+  const flags = await flagsFor(r);
   fail((await supabase.from("holdings_records").update({
     status: "pending_ops_review", approved_by: null, approved_at: null, flags,
     notes: [...r.notes, `approval undone by ops (${stamp()})`],
@@ -195,7 +202,7 @@ export async function restoreRejected(recordId: string) {
   const r = data as QueueRecord;
   if (r.status !== "rejected") throw new Error("This holding is not rejected");
   fail((await supabase.from("holdings_records").update({
-    status: "pending_ops_review", flags: recomputeFlags({ ...r, source: r.source }),
+    status: "pending_ops_review", flags: await flagsFor(r),
     notes: [...r.notes, `restored by ops (${stamp()})`],
   }).eq("id", recordId)).error);
 }
