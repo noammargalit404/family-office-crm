@@ -193,28 +193,36 @@ function ReportCrafter() {
                         <th className="py-1.5 text-right font-medium">Value</th>
                       </tr>
                     </thead>
-                    <tbody>
-                      {s.items.map((p) => (
-                        <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
-                          <td className="py-1.5 pr-2">
-                            <div dir="auto">{p.fund_name ?? "—"}</div>
-                            {(showIsin && p.isin) || showSource ? (
-                              <div className="text-xs text-neutral-500">
-                                {[showIsin ? p.isin : null, showSource ? (p.source === "sanapir" ? "Bank feed" : "Fund statement") : null].filter(Boolean).join(" · ")}
-                              </div>
-                            ) : null}
-                          </td>
-                          <td className="whitespace-nowrap py-1.5 pr-2">
-                            {p.as_of_date ?? "—"}
-                            {p.lag_days !== null && p.lag_days > 7 && <div className="text-xs text-neutral-500">{p.lag_days} days ago</div>}
-                          </td>
-                          {fundCols && <td className="py-1.5 text-right tabular-nums">{fmt(p.contributions_cumulative)}</td>}
-                          {fundCols && <td className="py-1.5 text-right tabular-nums">{fmt(p.distributions_cumulative)}</td>}
-                          {fundCols && <td className="py-1.5 text-right tabular-nums">{fmt(p.unfunded_commitment)}</td>}
-                          <td className="whitespace-nowrap py-1.5 text-right tabular-nums">{fmt(p.nav)} {p.currency ?? ""}</td>
-                        </tr>
-                      ))}
-                    </tbody>
+                    {s.groups.map((g) => (
+                      <tbody key={g.key} className="break-inside-avoid">
+                        {s.groups.length > 1 && (
+                          <tr className="border-b border-neutral-200 bg-neutral-50">
+                            <td colSpan={fundCols ? 5 : 2} className="py-1 pl-1 text-xs font-semibold text-neutral-700">{g.label}</td>
+                            <td className="whitespace-nowrap py-1 pr-1 text-right text-xs font-semibold tabular-nums text-neutral-700">{formatTotals(g.totals)}</td>
+                          </tr>
+                        )}
+                        {g.items.map((p) => (
+                          <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
+                            <td className={`py-1.5 pr-2 ${s.groups.length > 1 ? "pl-3" : ""}`}>
+                              <div dir="auto">{p.fund_name ?? "—"}</div>
+                              {(showIsin && p.isin) || showSource ? (
+                                <div className="text-xs text-neutral-500">
+                                  {[showIsin ? p.isin : null, showSource ? (p.source === "sanapir" ? "Bank feed" : "Fund statement") : null].filter(Boolean).join(" · ")}
+                                </div>
+                              ) : null}
+                            </td>
+                            <td className="whitespace-nowrap py-1.5 pr-2">
+                              {p.as_of_date ?? "—"}
+                              {p.lag_days !== null && p.lag_days > 7 && <div className="text-xs text-neutral-500">{p.lag_days} days ago</div>}
+                            </td>
+                            {fundCols && <td className="py-1.5 text-right tabular-nums">{fmt(p.contributions_cumulative)}</td>}
+                            {fundCols && <td className="py-1.5 text-right tabular-nums">{fmt(p.distributions_cumulative)}</td>}
+                            {fundCols && <td className="py-1.5 text-right tabular-nums">{fmt(p.unfunded_commitment)}</td>}
+                            <td className="whitespace-nowrap py-1.5 text-right tabular-nums">{fmt(p.nav)} {p.currency ?? ""}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    ))}
                   </table>
                 </section>
               );
@@ -222,8 +230,8 @@ function ReportCrafter() {
 
             <footer className="mt-10 border-t border-neutral-300 pt-3 text-[11px] leading-snug text-neutral-500">
               <p>
-                Approved figures only. Each holding is shown at its own valuation date: bank and custody positions update daily,
-                while closed and alternative funds and structured notes are valued less often, so their figures can be weeks or months old.
+                Approved figures only. Each holding is shown at its own valuation date: bank and custody holdings update daily,
+                while funds and statements outside the bank and structured notes are valued less often, so their figures can be weeks or months old.
                 {multiCurrency ? " Amounts in different currencies are shown separately and not converted." : ""}
                 {hidden > 0 ? " Holdings that appear both in the bank feed and in a fund statement are counted once, using the fund statement." : ""}
               </p>
