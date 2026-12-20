@@ -34,8 +34,8 @@ function AppLayout() {
   }
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
-      <aside className="flex w-56 shrink-0 flex-col border-r bg-muted/30">
+    <div className="flex min-h-screen bg-background text-foreground print:block print:bg-white">
+      <aside className="flex w-56 shrink-0 flex-col border-r bg-muted/30 print:hidden">
         <div className="px-4 py-4 text-sm font-semibold">Family Office CRM</div>
         <nav className="flex-1 space-y-1 px-2">
           {NAV.map(({ to, label, icon: Icon }) => (
@@ -56,7 +56,7 @@ function AppLayout() {
           </Button>
         </div>
       </aside>
-      <main className="flex-1 overflow-auto">
+      <main className="flex-1 overflow-auto print:overflow-visible">
         {roles.length === 0 ? <NoRole /> : <Outlet />}
       </main>
     </div>

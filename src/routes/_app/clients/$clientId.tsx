@@ -47,7 +47,12 @@ function ClientDetailPage() {
       <Link to="/clients" className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="mr-1 h-4 w-4" aria-hidden /> Clients
       </Link>
-      <h1 className="mt-3 text-xl font-semibold tracking-tight" dir="auto">{c.display_name}</h1>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <h1 className="flex-1 text-xl font-semibold tracking-tight" dir="auto">{c.display_name}</h1>
+        <Button asChild size="sm" variant="outline">
+          <Link to="/reports/$clientId" params={{ clientId: c.id }}>Create report</Link>
+        </Button>
+      </div>
       <p className="mt-1 text-sm text-muted-foreground">
         {ENTITY_TYPE_LABELS[c.type]} · added {new Date(c.created_at).toLocaleDateString()}
       </p>

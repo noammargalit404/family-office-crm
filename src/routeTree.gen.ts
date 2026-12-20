@@ -14,11 +14,12 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppCorrectionsRouteImport } from './routes/_app/corrections'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
-import { Route as AppReportsRouteImport } from './routes/_app/reports'
 import { Route as AppReviewRouteImport } from './routes/_app/review'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppClientsClientIdRouteImport } from './routes/_app/clients/$clientId'
+import { Route as AppReportsClientIdRouteImport } from './routes/_app/reports/$clientId'
 import { Route as AppClientsIndexRouteImport } from './routes/_app/clients/index'
+import { Route as AppReportsIndexRouteImport } from './routes/_app/reports/index'
 import { Route as ApiPublicCronSyncInboxRouteImport } from './routes/api/public/cron/sync-inbox'
 
 const IndexRoute = IndexRouteImport.update({
@@ -45,11 +46,6 @@ const AppInboxRoute = AppInboxRouteImport.update({
   path: '/inbox',
   getParentRoute: () => AppRoute,
 } as any)
-const AppReportsRoute = AppReportsRouteImport.update({
-  id: '/reports',
-  path: '/reports',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppReviewRoute = AppReviewRouteImport.update({
   id: '/review',
   path: '/review',
@@ -65,9 +61,19 @@ const AppClientsClientIdRoute = AppClientsClientIdRouteImport.update({
   path: '/clients/$clientId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppReportsClientIdRoute = AppReportsClientIdRouteImport.update({
+  id: '/reports/$clientId',
+  path: '/reports/$clientId',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppClientsIndexRoute = AppClientsIndexRouteImport.update({
   id: '/clients/',
   path: '/clients/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppReportsIndexRoute = AppReportsIndexRouteImport.update({
+  id: '/reports/',
+  path: '/reports/',
   getParentRoute: () => AppRoute,
 } as any)
 const ApiPublicCronSyncInboxRoute = ApiPublicCronSyncInboxRouteImport.update({
@@ -81,11 +87,12 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/corrections': typeof AppCorrectionsRoute
   '/inbox': typeof AppInboxRoute
-  '/reports': typeof AppReportsRoute
   '/review': typeof AppReviewRoute
   '/settings': typeof AppSettingsRoute
   '/clients/$clientId': typeof AppClientsClientIdRoute
+  '/reports/$clientId': typeof AppReportsClientIdRoute
   '/clients/': typeof AppClientsIndexRoute
+  '/reports/': typeof AppReportsIndexRoute
   '/api/public/cron/sync-inbox': typeof ApiPublicCronSyncInboxRoute
 }
 export interface FileRoutesByTo {
@@ -93,11 +100,12 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/corrections': typeof AppCorrectionsRoute
   '/inbox': typeof AppInboxRoute
-  '/reports': typeof AppReportsRoute
   '/review': typeof AppReviewRoute
   '/settings': typeof AppSettingsRoute
   '/clients/$clientId': typeof AppClientsClientIdRoute
+  '/reports/$clientId': typeof AppReportsClientIdRoute
   '/clients': typeof AppClientsIndexRoute
+  '/reports': typeof AppReportsIndexRoute
   '/api/public/cron/sync-inbox': typeof ApiPublicCronSyncInboxRoute
 }
 export interface FileRoutesById {
@@ -107,11 +115,12 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/_app/corrections': typeof AppCorrectionsRoute
   '/_app/inbox': typeof AppInboxRoute
-  '/_app/reports': typeof AppReportsRoute
   '/_app/review': typeof AppReviewRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/clients/$clientId': typeof AppClientsClientIdRoute
+  '/_app/reports/$clientId': typeof AppReportsClientIdRoute
   '/_app/clients/': typeof AppClientsIndexRoute
+  '/_app/reports/': typeof AppReportsIndexRoute
   '/api/public/cron/sync-inbox': typeof ApiPublicCronSyncInboxRoute
 }
 export interface FileRouteTypes {
@@ -121,11 +130,12 @@ export interface FileRouteTypes {
     | '/login'
     | '/corrections'
     | '/inbox'
-    | '/reports'
     | '/review'
     | '/settings'
     | '/clients/$clientId'
+    | '/reports/$clientId'
     | '/clients/'
+    | '/reports/'
     | '/api/public/cron/sync-inbox'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -133,11 +143,12 @@ export interface FileRouteTypes {
     | '/login'
     | '/corrections'
     | '/inbox'
-    | '/reports'
     | '/review'
     | '/settings'
     | '/clients/$clientId'
+    | '/reports/$clientId'
     | '/clients'
+    | '/reports'
     | '/api/public/cron/sync-inbox'
   id:
     | '__root__'
@@ -146,11 +157,12 @@ export interface FileRouteTypes {
     | '/login'
     | '/_app/corrections'
     | '/_app/inbox'
-    | '/_app/reports'
     | '/_app/review'
     | '/_app/settings'
     | '/_app/clients/$clientId'
+    | '/_app/reports/$clientId'
     | '/_app/clients/'
+    | '/_app/reports/'
     | '/api/public/cron/sync-inbox'
   fileRoutesById: FileRoutesById
 }
@@ -198,13 +210,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppInboxRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/reports': {
-      id: '/_app/reports'
-      path: '/reports'
-      fullPath: '/reports'
-      preLoaderRoute: typeof AppReportsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/review': {
       id: '/_app/review'
       path: '/review'
@@ -226,11 +231,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppClientsClientIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/reports/$clientId': {
+      id: '/_app/reports/$clientId'
+      path: '/reports/$clientId'
+      fullPath: '/reports/$clientId'
+      preLoaderRoute: typeof AppReportsClientIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/clients/': {
       id: '/_app/clients/'
       path: '/clients/'
       fullPath: '/clients/'
       preLoaderRoute: typeof AppClientsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/reports/': {
+      id: '/_app/reports/'
+      path: '/reports/'
+      fullPath: '/reports/'
+      preLoaderRoute: typeof AppReportsIndexRouteImport
       parentRoute: typeof AppRoute
     }
     '/api/public/cron/sync-inbox': {
@@ -246,21 +265,23 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppCorrectionsRoute: typeof AppCorrectionsRoute
   AppInboxRoute: typeof AppInboxRoute
-  AppReportsRoute: typeof AppReportsRoute
   AppReviewRoute: typeof AppReviewRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppClientsClientIdRoute: typeof AppClientsClientIdRoute
+  AppReportsClientIdRoute: typeof AppReportsClientIdRoute
   AppClientsIndexRoute: typeof AppClientsIndexRoute
+  AppReportsIndexRoute: typeof AppReportsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppCorrectionsRoute: AppCorrectionsRoute,
   AppInboxRoute: AppInboxRoute,
-  AppReportsRoute: AppReportsRoute,
   AppReviewRoute: AppReviewRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppClientsClientIdRoute: AppClientsClientIdRoute,
+  AppReportsClientIdRoute: AppReportsClientIdRoute,
   AppClientsIndexRoute: AppClientsIndexRoute,
+  AppReportsIndexRoute: AppReportsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
