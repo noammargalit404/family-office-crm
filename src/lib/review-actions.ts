@@ -232,7 +232,9 @@ export async function revokeCorrection(c: CorrectionRow): Promise<string> {
   if (c.stage === "entity_match") {
     const notMatch = c.scope_key.match(/^(.*)\|not:(.+)$/);
     if (notMatch) {
-      const [, key, entityId] = notMatch;
+      const key = notMatch[1];
+      const entityId = notMatch[2];
+      if (key === undefined || entityId === undefined) throw new Error("Unrecognised correction");
       fail((await supabase.from("entity_aliases").update({ status: "revoked" })
         .eq("alias_key", key).eq("entity_id", entityId).eq("status", "rejected")).error);
       effect = "That client can be suggested for this name again.";
