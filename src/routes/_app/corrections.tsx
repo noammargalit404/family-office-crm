@@ -1,10 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 
 import { PagePlaceholder } from "@/components/page-placeholder";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
+import { revokeCorrection, type CorrectionRow } from "@/lib/review-actions";
 
 export const Route = createFileRoute("/_app/corrections")({
   head: () => ({ meta: [{ title: "Corrections | Family Office CRM" }] }),
@@ -24,7 +28,34 @@ const STATUS_LABELS: Record<string, string> = {
   revoked: "Revoked",
 };
 
+function RevokeButton({ c, onDone }: { c: CorrectionRow; onDone: (msg: string) => void }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!confirming) return <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setConfirming(true)}>Revoke</Button>;
+  return (
+    <div className="flex justify-end gap-1">
+      <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            onDone(`Revoked. ${await revokeCorrection(c)}`);
+          } catch (e) {
+            onDone(`Couldn't revoke: ${e instanceof Error ? e.message : String(e)}`);
+            setBusy(false);
+            setConfirming(false);
+          }
+        }}>
+        {busy ? "Revoking…" : "Confirm revoke"}
+      </Button>
+      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+    </div>
+  );
+}
+
 function CorrectionsPage() {
+  const { canWrite } = useAuth();
+  const qc = useQueryClient();
+  const [message, setMessage] = useState<string | null>(null);
   const rows = useQuery({
     queryKey: ["corrections"],
     queryFn: async () => {
@@ -41,8 +72,9 @@ function CorrectionsPage() {
   return (
     <PagePlaceholder
       title="Corrections"
-      description="Every manual fix made in the Review queue. Fixes in use are applied automatically when the same mistake appears in a later file."
+      description="Every manual fix made in the Review queue. Fixes in use are applied automatically when the same mistake appears in a later file. Revoke a fix that was a mistake."
     >
+      {message && <p className="mb-3 text-sm" role="status">{message}</p>}
       {rows.isLoading ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : rows.error ? (
@@ -60,6 +92,7 @@ function CorrectionsPage() {
                 <TableHead>What</TableHead>
                 <TableHead>Fix</TableHead>
                 <TableHead>Status</TableHead>
+                {canWrite && <TableHead><span className="sr-only">Revoke</span></TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -76,6 +109,21 @@ function CorrectionsPage() {
                   <TableCell>
                     <Badge variant={c.status === "active" ? "secondary" : "outline"}>{STATUS_LABELS[c.status] ?? c.status}</Badge>
                   </TableCell>
+                  {canWrite && (
+                    <TableCell className="text-right">
+                      {c.status === "active" && (
+                        <RevokeButton c={c} onDone={(msg) => {
+                          setMessage(msg);
+                          void Promise.all([
+                            qc.invalidateQueries({ queryKey: ["corrections"] }),
+                            qc.invalidateQueries({ queryKey: ["holdings_records"] }),
+                            qc.invalidateQueries({ queryKey: ["entities"] }),
+                            qc.invalidateQueries({ queryKey: ["entity"] }),
+                          ]);
+                        }} />
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
