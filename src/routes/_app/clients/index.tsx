@@ -17,6 +17,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { allocateByClient } from "@/lib/allocation";
+import { isCounted } from "@/lib/positions";
 import { useAuth } from "@/lib/auth";
 import type { AssetClass } from "@/lib/extraction";
 import { ENTITY_TYPE_LABELS, type EntityType } from "@/lib/entities";
@@ -53,13 +54,13 @@ function ClientsPage() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("current_positions")
-        .select("entity_id, nav, currency, effective_class, suppressed");
+        .select("entity_id, nav, currency, effective_class, suppressed, not_in_latest_bank_file");
       if (error) throw error;
       return data;
     },
   });
   const allocations = useMemo(() => allocateByClient((positions.data ?? [])
-    .filter((p) => !p.suppressed)
+    .filter((p) => isCounted(p))
     .map((p) => ({ entity_id: p.entity_id, nav: p.nav, currency: p.currency, asset_class: (p.effective_class ?? "unknown") as AssetClass }))),
   [positions.data]);
 

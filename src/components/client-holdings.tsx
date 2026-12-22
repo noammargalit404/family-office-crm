@@ -12,6 +12,7 @@ import type { AssetClass } from "@/lib/extraction";
 import type { SourceKind } from "@/lib/files";
 import { allocate } from "@/lib/allocation";
 import { flagLabel } from "@/lib/flags";
+import { isCounted, isMissingFromBankFile } from "@/lib/positions";
 import { formatTotals, groupHoldings, type HoldingLike } from "@/lib/holdings";
 import { LANGUAGES, ltr, useI18n } from "@/lib/i18n";
 import { undoApproval } from "@/lib/review-actions";
@@ -139,13 +140,13 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
 }
 
 export function ClientHoldings({ clientId }: { clientId: string }) {
-  const { t } = useI18n();
+  const { t, date } = useI18n();
   const approved = useQuery({
     queryKey: ["current_positions", clientId],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("current_positions")
-        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, unfunded_commitment, suppressed")
+        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, unfunded_commitment, suppressed, not_in_latest_bank_file, bank_snapshot_date")
         .eq("entity_id", clientId);
       if (error) throw error;
       return data;
@@ -165,13 +166,15 @@ export function ClientHoldings({ clientId }: { clientId: string }) {
     },
   });
 
-  const live: Row[] = (approved.data ?? [])
-    .filter((p) => !p.suppressed && p.id)
-    .map((p) => ({
-      id: p.id!, fund_name: p.fund_name, isin: p.isin, currency: p.currency, nav: p.nav, as_of_date: p.as_of_date,
-      asset_class: (p.effective_class ?? "unknown") as AssetClass, source: p.source, lag_days: p.lag_days,
-      unfunded_commitment: p.unfunded_commitment,
-    }));
+  const toRow = (p: NonNullable<typeof approved.data>[number]): Row => ({
+    id: p.id!, fund_name: p.fund_name, isin: p.isin, currency: p.currency, nav: p.nav, as_of_date: p.as_of_date,
+    asset_class: (p.effective_class ?? "unknown") as AssetClass, source: p.source, lag_days: p.lag_days,
+    unfunded_commitment: p.unfunded_commitment,
+  });
+  const live: Row[] = (approved.data ?? []).filter((p) => isCounted(p) && p.id).map(toRow);
+  const missingRows = (approved.data ?? []).filter((p) => isMissingFromBankFile(p) && p.id);
+  const missing: Row[] = missingRows.map(toRow);
+  const latestBankFile = missingRows.map((p) => p.bank_snapshot_date).filter((d): d is string => !!d).sort().at(-1) ?? null;
   const hidden = (approved.data ?? []).filter((p) => p.suppressed).length;
   const waiting: Row[] = (pending.data ?? []).map((p) => ({ ...p, asset_class: p.asset_class }));
 
@@ -202,6 +205,18 @@ export function ClientHoldings({ clientId }: { clientId: string }) {
           </p>
         )}
       </div>
+
+      {missing.length > 0 && (
+        <div className="mt-8">
+          <h2 className="text-base font-semibold">{t("holdings.missingTitle")}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {t("holdings.missingDesc", { date: latestBankFile ? date(latestBankFile) : "—" })}
+          </p>
+          <div className="mt-3 opacity-80">
+            <GroupedTable rows={missing} />
+          </div>
+        </div>
+      )}
 
       {waiting.length > 0 && (
         <div className="mt-8">

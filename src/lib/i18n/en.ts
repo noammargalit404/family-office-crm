@@ -194,6 +194,8 @@ export const en = {
   "holdings.colValue": "Value",
   "holdings.unfunded": "Unfunded {amount}",
   "holdings.hidden": "{n} bank-feed rows are not counted because a fund statement covers the same holding.",
+  "holdings.missingTitle": "Not in the latest bank file",
+  "holdings.missingDesc": "These bank holdings were in an earlier bank file but not in the newest one ({date}), so they were probably sold or moved. They are not counted in totals, allocation or reports. If one is still held, check the latest bank file.",
   "holdings.waitingTitle": "Waiting for approval",
   "holdings.waitingDesc": "Read from files for this client but not approved yet, so not included above. Check them in the Review queue.",
   "holdings.undo": "Undo approval",
@@ -430,6 +432,7 @@ export const en = {
   "rep.footer.1": "Approved figures only. Each holding is shown at its own valuation date.",
   "rep.footer.2": "Amounts in different currencies are shown separately and not converted.",
   "rep.footer.3": "Holdings that appear both in the bank feed and in a fund statement are counted once, using the fund statement.",
+  "rep.footer.4": "{n} bank holdings missing from the latest bank file are left out as probably sold.",
   "rep.footer.generated": "Generated {date}.",
 } as const;
 

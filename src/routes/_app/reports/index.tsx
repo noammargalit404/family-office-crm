@@ -5,6 +5,7 @@ import { FileText } from "lucide-react";
 import { PagePlaceholder } from "@/components/page-placeholder";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { isCounted } from "@/lib/positions";
 import { supabase } from "@/integrations/supabase/client";
 import { formatTotals, type Totals } from "@/lib/holdings";
 import { LANGUAGES, useI18n, ltr } from "@/lib/i18n";
@@ -24,14 +25,14 @@ function ReportsPage() {
     queryFn: async () => {
       const [ents, pos] = await Promise.all([
         supabase.from("entities").select("id, display_name").order("display_name"),
-        supabase.from("current_positions").select("entity_id, nav, currency, as_of_date, suppressed"),
+        supabase.from("current_positions").select("entity_id, nav, currency, as_of_date, suppressed, not_in_latest_bank_file"),
       ]);
       if (ents.error) throw ents.error;
       if (pos.error) throw pos.error;
       const by = new Map<string, Summary>();
       for (const e of ents.data) by.set(e.id, { id: e.id, name: e.display_name, holdings: 0, totals: {}, oldest: null, newest: null });
       for (const p of pos.data) {
-        if (p.suppressed || !p.entity_id) continue;
+        if (!isCounted(p) || !p.entity_id) continue;
         const s = by.get(p.entity_id);
         if (!s) continue;
         s.holdings++;
