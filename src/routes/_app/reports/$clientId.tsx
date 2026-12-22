@@ -16,6 +16,7 @@ import {
   LANGUAGES, formatDate, formatDateTime, formatLongDate, translate, useI18n, type Lang, type Vars,
 } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n/en";
+import { isCounted, isMissingFromBankFile } from "@/lib/positions";
 import { SECTIONS, buildReport, type ReportPosition, type SectionKey } from "@/lib/report";
 import { fundReturn, previousValuations, sumReturns, valueChange, type FundReturn } from "@/lib/returns";
 
@@ -55,7 +56,7 @@ function ReportCrafter() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("current_positions")
-        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, contributions_cumulative, distributions_cumulative, unfunded_commitment, suppressed")
+        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, contributions_cumulative, distributions_cumulative, unfunded_commitment, suppressed, not_in_latest_bank_file")
         .eq("entity_id", clientId);
       if (error) throw error;
       return data;
@@ -84,7 +85,7 @@ function ReportCrafter() {
   });
 
   const rows: ReportPosition[] = useMemo(() => (positions.data ?? [])
-    .filter((p) => !p.suppressed && p.id)
+    .filter((p) => isCounted(p) && p.id)
     .map((p) => ({
       id: p.id!, fund_name: p.fund_name, isin: p.isin, currency: p.currency, nav: p.nav, as_of_date: p.as_of_date,
       asset_class: (p.effective_class ?? "unknown") as AssetClass, source: p.source ?? "manual", lag_days: p.lag_days,
@@ -92,6 +93,7 @@ function ReportCrafter() {
       unfunded_commitment: p.unfunded_commitment,
     })), [positions.data]);
   const hidden = (positions.data ?? []).filter((p) => p.suppressed).length;
+  const sold = (positions.data ?? []).filter((p) => isMissingFromBankFile(p)).length;
   const anyIsin = rows.some((p) => !!p.isin);
   const report = useMemo(() => buildReport(rows, opt.include), [rows, opt.include]);
   const previous = useMemo(() => previousValuations(rows, history.data ?? []), [rows, history.data]);
@@ -180,6 +182,7 @@ function ReportCrafter() {
         report={report}
         previous={previous}
         hidden={hidden}
+        sold={sold}
       />
     </div>
   );
@@ -198,9 +201,10 @@ type DocProps = {
   report: ReturnType<typeof buildReport>;
   previous: ReturnType<typeof previousValuations>;
   hidden: number;
+  sold: number;
 };
 
-function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note, opt, report, previous, hidden }: DocProps) {
+function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note, opt, report, previous, hidden, sold }: DocProps) {
   const { dir, locale } = LANGUAGES[lang];
   const r = (key: MessageKey, vars?: Vars) => translate(lang, key, vars);
   const n0 = (v: number | null) => (v === null ? "—" : v.toLocaleString(locale, { maximumFractionDigits: 0 }));
@@ -516,6 +520,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
               {r("rep.footer.1")}
               {multiCurrency ? ` ${r("rep.footer.2")}` : ""}
               {hidden > 0 ? ` ${r("rep.footer.3")}` : ""}
+              {sold > 0 ? ` ${r("rep.footer.4", { n: sold })}` : ""}
             </p>
             <p className="mt-1">{r("rep.footer.generated", { date: formatDateTime(lang, new Date()) })}</p>
           </footer>
