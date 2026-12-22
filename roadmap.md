@@ -1,3 +1,3 @@
 # Current work
 
-No open tasks. All reported type errors are fixed, the preview typecheck passes, and all 45 tests pass.
+No open tasks. The preview build passes and all 62 tests pass.

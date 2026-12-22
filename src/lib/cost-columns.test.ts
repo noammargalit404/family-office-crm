@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test } from "vitest";
 import { parseStatementTable } from "./extraction";
 test("cost columns map to amount invested", () => {
   const he = parseStatementTable([["שם לקוח", "שם נייר ערך", "שווי שוק", "עלות", "מטבע", "תאריך"], ["דנה כהן", "אג\"ח ממשלתי", 1150000, 1100000, "ILS", "2026-12-20"]], true);
