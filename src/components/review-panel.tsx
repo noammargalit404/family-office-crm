@@ -17,7 +17,7 @@ import { LANGUAGES, useI18n } from "@/lib/i18n";
 import { suggestClients } from "@/lib/names";
 import {
   approve, createClientAndLink, linkClient, reject, rejectSuggestion, restoreRejected, setAssetClass, setCurrency, setDate,
-  setValue, toggleFlagged, undoApproval, type QueueRecord,
+  setInvested, setPaidBack, setValue, toggleFlagged, undoApproval, type QueueRecord,
 } from "@/lib/review-actions";
 import { previousApproved } from "@/lib/previous-value";
 import { approvalBlockers } from "@/lib/review-rules";
@@ -52,6 +52,8 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
   const [error, setError] = useState<string | null>(null);
   const [nav, setNav] = useState("");
   const [ccy, setCcy] = useState("");
+  const [invested, setInvestedVal] = useState("");
+  const [paidBack, setPaidBackVal] = useState("");
   const [dateVal, setDateVal] = useState("");
   const [pick, setPick] = useState("");
   const [newName, setNewName] = useState("");
@@ -61,12 +63,15 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
   useEffect(() => {
     setNav(record?.nav?.toString() ?? "");
     setCcy(record?.currency ?? "");
+    setInvestedVal(record?.contributions_cumulative?.toString() ?? "");
+    setPaidBackVal(record?.distributions_cumulative?.toString() ?? "");
     setDateVal(record?.as_of_date ?? "");
     setNewName(record?.investor_name ?? "");
     setPick("");
     setError(null);
     setRejectReason("");
-  }, [record?.id, record?.nav, record?.currency, record?.as_of_date, record?.investor_name]);
+  }, [record?.id, record?.nav, record?.currency, record?.as_of_date, record?.investor_name,
+    record?.contributions_cumulative, record?.distributions_cumulative]);
 
   const previous = useQuery({
     queryKey: ["holdings_records", "previous", record?.id, record?.entity_id, record?.isin, record?.fund_name],
@@ -217,6 +222,19 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
                 <Input id="rv-ccy" maxLength={3} dir="ltr" value={ccy} disabled={!editable || busy} onChange={(e) => setCcy(e.target.value.toUpperCase())}
                   onBlur={() => void run(() => setCurrency(r, ccy))} />
               </div>
+              <div>
+                <Label className="text-xs" htmlFor="rv-invested">{t("panel.invested")}</Label>
+                <Input id="rv-invested" inputMode="decimal" dir="ltr" value={invested} disabled={!editable || busy}
+                  onChange={(e) => setInvestedVal(e.target.value)}
+                  onBlur={() => void run(() => setInvested(r, numOrNull(invested)))} />
+              </div>
+              <div>
+                <Label className="text-xs" htmlFor="rv-paidback">{t("panel.paidBack")}</Label>
+                <Input id="rv-paidback" inputMode="decimal" dir="ltr" value={paidBack} disabled={!editable || busy}
+                  onChange={(e) => setPaidBackVal(e.target.value)}
+                  onBlur={() => void run(() => setPaidBack(r, numOrNull(paidBack)))} />
+              </div>
+              <p className="col-span-2 -mt-1 text-xs text-muted-foreground">{t("panel.investedHint")}</p>
               <div>
                 <Label className="text-xs" htmlFor="rv-date">{t("panel.date")}</Label>
                 <Input id="rv-date" type="date" value={dateVal} disabled={!editable || busy} onChange={(e) => setDateVal(e.target.value)}
