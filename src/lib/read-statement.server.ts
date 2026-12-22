@@ -166,6 +166,22 @@ async function linkClient(db: Db, investor: string | null): Promise<string | nul
   return ids.length === 1 ? (ids[0] ?? null) : null; // several clients with the same name: ops decides
 }
 
+/** Reads up to `limit` files that are stored but not read yet, oldest first. Used by the hourly job. */
+export async function readStoredFiles(db: Db, limit: number): Promise<{ read: number; failed: number; moreWaiting: boolean }> {
+  const { data, error } = await db.from("raw_files").select("id").eq("status", "stored")
+    .order("created_at", { ascending: true }).limit(limit + 1);
+  if (error) throw error;
+  const batch = data.slice(0, limit);
+  let read = 0;
+  let failed = 0;
+  for (const f of batch) {
+    const r = await readRawFile(db, f.id);
+    if (r.ok) read++;
+    else failed++;
+  }
+  return { read, failed, moreWaiting: data.length > limit };
+}
+
 export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult> {
   const { data: file, error } = await db
     .from("raw_files").select("id, filename, source, storage_path, status").eq("id", rawFileId).single();
@@ -193,7 +209,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
     }
 
     // Remembered manual fixes: same source + holding + same wrong value => apply the fix.
-    const scopes = records.flatMap((r) => (["nav", "as_of_date", "currency"] as const).map((f) => valueScope({ source: file.source, fund_name: r.fund_name }, f)));
+    const scopes = records.flatMap((r) => (["nav", "as_of_date", "currency", "contributions_cumulative", "distributions_cumulative"] as const).map((f) => valueScope({ source: file.source, fund_name: r.fund_name }, f)));
     const fixes = new Map<string, { original_value: string | null; corrected_value: string | null }>();
     if (scopes.length) {
       const { data: fx, error: fxErr } = await db.from("corrections")
@@ -221,6 +237,16 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
       if (ccyFix && ccyFix.original_value === r.currency) {
         r.currency = ccyFix.corrected_value;
         appliedFixes.push(`currency fixed from memory (${ccyFix.original_value ?? "empty"} → ${ccyFix.corrected_value ?? "empty"})`);
+      }
+      for (const field of ["contributions_cumulative", "distributions_cumulative"] as const) {
+        const fix = fixes.get(valueScope({ source: file.source, fund_name: r.fund_name }, field));
+        const asRead = r[field];
+        // Same rule as the value: only when the file says exactly what was corrected before (empty counts).
+        if (fix && (fix.original_value === null ? asRead === null : asRead !== null && Number(fix.original_value) === asRead)) {
+          r[field] = fix.corrected_value === null ? null : Number(fix.corrected_value);
+          const label = field === "contributions_cumulative" ? "amount invested" : "amount paid back";
+          appliedFixes.push(`${label} fixed from memory (${fix.original_value ?? "empty"} → ${fix.corrected_value ?? "empty"})`);
+        }
       }
       const entityId = await linkClient(db, r.investor_name);
       const notes = [...r.notes, ...appliedFixes];
