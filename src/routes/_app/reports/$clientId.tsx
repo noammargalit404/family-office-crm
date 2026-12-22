@@ -92,6 +92,7 @@ function ReportCrafter() {
       unfunded_commitment: p.unfunded_commitment,
     })), [positions.data]);
   const hidden = (positions.data ?? []).filter((p) => p.suppressed).length;
+  const anyIsin = rows.some((p) => !!p.isin);
   const report = useMemo(() => buildReport(rows, opt.include), [rows, opt.include]);
   const previous = useMemo(() => previousValuations(rows, history.data ?? []), [rows, history.data]);
 
@@ -153,6 +154,7 @@ function ReportCrafter() {
           {check("r-chg", t("rb.changes"), opt.changes, (v) => setOpt({ ...opt, changes: v }))}
           {check("r-fund", t("rb.fundDetails"), opt.fundDetails, (v) => setOpt({ ...opt, fundDetails: v }))}
           {check("r-isin", t("rb.isin"), opt.isin, (v) => setOpt({ ...opt, isin: v }))}
+          {opt.isin && !anyIsin && <p className="ps-6 text-xs text-muted-foreground">{t("rb.noIsin")}</p>}
           {check("r-src", t("rb.source"), opt.source, (v) => setOpt({ ...opt, source: v }))}
           {check("r-gloss", t("rb.glossary"), opt.glossary, (v) => setOpt({ ...opt, glossary: v }))}
         </div>

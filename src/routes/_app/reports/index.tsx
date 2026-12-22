@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { formatTotals, type Totals } from "@/lib/holdings";
-import { LANGUAGES, useI18n } from "@/lib/i18n";
+import { LANGUAGES, useI18n, ltr } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_app/reports/")({
   head: () => ({ meta: [{ title: "Reports | Family Office CRM" }] }),
@@ -73,7 +73,7 @@ function ReportsPage() {
                 <TableRow key={s.id}>
                   <TableCell className="font-medium" dir="auto">{s.name}</TableCell>
                   <TableCell className="text-end tabular-nums">{s.holdings}</TableCell>
-                  <TableCell className="tabular-nums">{s.holdings ? formatTotals(s.totals, locale) : "—"}</TableCell>
+                  <TableCell className="tabular-nums">{s.holdings ? ltr(formatTotals(s.totals, locale)) : "—"}</TableCell>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
                     {s.oldest ? (s.oldest === s.newest ? date(s.oldest) : t("reports.dateRange", { from: date(s.oldest), to: date(s.newest) })) : "—"}
                   </TableCell>

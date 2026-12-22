@@ -346,6 +346,7 @@ export const en = {
   "rb.changes": "Change since the previous valuation",
   "rb.fundDetails": "Paid in, distributions and unfunded commitment per fund",
   "rb.isin": "ISIN codes",
+  "rb.noIsin": "None of this client's holdings have an ISIN code saved, so there is nothing to show. Codes appear when a statement includes them.",
   "rb.source": "Source of each figure",
   "rb.glossary": "Explanations of terms",
   "rb.note": "Note to the client (optional)",
