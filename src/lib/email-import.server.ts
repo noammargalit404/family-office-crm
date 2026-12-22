@@ -79,9 +79,10 @@ export async function importNewEmails(db: Db, opts: { query?: string; limit?: nu
   if (ids.length === 0) return summary;
 
   const { data: seen, error: seenError } = await db
-    .from("email_messages").select("gmail_message_id").in("gmail_message_id", ids);
+    .from("email_messages").select("gmail_message_id, status").in("gmail_message_id", ids);
   if (seenError) throw seenError;
-  const seenIds = new Set(seen.map((r) => r.gmail_message_id));
+  // Emails that failed part-way are tried again; everything else is done.
+  const seenIds = new Set(seen.filter((r) => r.status !== "failed").map((r) => r.gmail_message_id));
   // Oldest first, so a partial run still leaves a clean "done up to here" history.
   const todo = ids.filter((id) => !seenIds.has(id)).reverse().slice(0, MAX_MESSAGES_PER_RUN);
 
@@ -89,8 +90,12 @@ export async function importNewEmails(db: Db, opts: { query?: string; limit?: nu
     try {
       await importOne(db, id, summary);
     } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
       summary.failed++;
-      summary.errors.push(`${id}: ${e instanceof Error ? e.message : String(e)}`);
+      summary.errors.push(`${id}: ${message}`);
+      // Mark it so the next run retries it (files already saved are skipped as duplicates).
+      await db.from("email_messages").update({ status: "failed", note: `Will retry: ${message}`.slice(0, 300) })
+        .eq("gmail_message_id", id);
     }
   }
   return summary;
@@ -113,11 +118,21 @@ async function importOne(db: Db, id: string, summary: ImportSummary) {
     attachment_count: attachments.length,
     status: "imported",
   }).select("id").single();
+  let emailRowId: string;
   if (claimError) {
-    if (claimError.code === "23505") return; // another run got here first
-    throw claimError;
+    if (claimError.code !== "23505") throw claimError;
+    // Already recorded: retry only if the earlier attempt failed. Claiming the retry by flipping the status
+    // stops two runs from retrying the same email at once.
+    const { data: retry, error: retryError } = await db.from("email_messages")
+      .update({ status: "imported", note: null }).eq("gmail_message_id", id).eq("status", "failed")
+      .select("id").maybeSingle();
+    if (retryError) throw retryError;
+    if (!retry) return; // another run got here first, or it is already done
+    emailRowId = retry.id;
+  } else {
+    emailRowId = row.id;
+    summary.newEmails++;
   }
-  summary.newEmails++;
 
   if (usable.length === 0) {
     const links = findLinks(plainText(msg.payload));
@@ -125,7 +140,7 @@ async function importOne(db: Db, id: string, summary: ImportSummary) {
     await db.from("email_messages").update({
       status: none ? "no_attachment" : "unsupported",
       note: none ? "No attachment" : `Unsupported attachment(s): ${attachments.map((a) => a.filename).join(", ")}`,
-    }).eq("id", row.id);
+    }).eq("id", emailRowId);
     const { error: taskError } = await db.from("tasks").insert({
       kind: none ? "retrieve_from_portal" : "unsupported_attachment",
       title: none ? `Retrieve statement: ${subject}` : `Check attachment format: ${subject}`,
@@ -177,7 +192,7 @@ async function importOne(db: Db, id: string, summary: ImportSummary) {
       storage_path: path,
       status: "stored",
       note: `From email: ${subject}`,
-      email_message_id: row.id,
+      email_message_id: emailRowId,
     });
     if (fileError) {
       if (fileError.code === "23505") { summary.duplicates++; continue; }
@@ -190,5 +205,5 @@ async function importOne(db: Db, id: string, summary: ImportSummary) {
   await db.from("email_messages").update({
     imported_count: imported,
     note: notes.length ? notes.join("; ") : null,
-  }).eq("id", row.id);
+  }).eq("id", emailRowId);
 }
