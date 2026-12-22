@@ -10,9 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { SOURCE_LABELS } from "@/lib/files";
 import { flagLabel } from "@/lib/flags";
-import { GROUPS } from "@/lib/holdings";
+import { LANGUAGES, useI18n } from "@/lib/i18n";
 import { approve } from "@/lib/review-actions";
 import { isClean } from "@/lib/review-rules";
 
@@ -21,18 +20,20 @@ export const Route = createFileRoute("/_app/review")({
   component: ReviewPage,
 });
 
-const CLASS_LABEL: Record<string, string> = Object.fromEntries(GROUPS.map((g) => [g.key, g.label]));
 type Filter = "attention" | "ready" | "all" | "approved" | "rejected";
 
-function money(n: number | null, ccy: string | null) {
+function money(n: number | null, ccy: string | null, locale: string) {
   if (n === null) return "—";
-  return `${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}${ccy ? ` ${ccy}` : ""}`;
+  return `${n.toLocaleString(locale, { maximumFractionDigits: 2 })}${ccy ? ` ${ccy}` : ""}`;
 }
 
 function ReviewPage() {
   const { canWrite } = useAuth();
+  const { t, lang, date } = useI18n();
+  const locale = LANGUAGES[lang].locale;
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [filter, setFilter] = useState<Filter>("attention");
   const [openId, setOpenId] = useState<string | null>(null);
   const [bulk, setBulk] = useState<string | null>(null);
@@ -94,43 +95,47 @@ function ReviewPage() {
   async function approveAllReady() {
     let done = 0;
     const errors: string[] = [];
+    setBulkBusy(true);
     for (const r of ready) {
-      setBulk(`Approving ${done + 1} of ${ready.length}…`);
+      setBulk(t("review.approving", { i: done + 1, n: ready.length }));
       try { await approve(r); done++; } catch (e) { errors.push(`${r.fund_name}: ${e instanceof Error ? e.message : e}`); }
     }
-    setBulk(errors.length ? `Approved ${done}; ${errors.length} failed: ${errors.join("; ")}` : `Approved ${done}.`);
+    setBulkBusy(false);
+    setBulk(errors.length
+      ? t("review.approvedSome", { n: done, failed: errors.length, errors: errors.join("; ") })
+      : t("review.approvedN", { n: done }));
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["holdings_records"] }),
       qc.invalidateQueries({ queryKey: ["current_positions"] }),
     ]);
   }
 
-  const tab = (key: Filter, label: string, count: number) => (
+  const tab = (key: Filter, label: string) => (
     <Button key={key} size="sm" variant={filter === key ? "default" : "outline"} onClick={() => setFilter(key)}>
-      {label} ({count})
+      {label}
     </Button>
   );
 
   return (
     <PagePlaceholder
-      title="Review queue"
-      description="Holdings read from files and emails. Click a row to match the client, fix values and approve. Only approved holdings appear on client pages and reports."
+      title={t("review.title")}
+      description={t("review.desc")}
     >
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        {tab("attention", "Needs attention", attention.length)}
-        {tab("ready", "Ready to approve", ready.length)}
-        {tab("all", "All waiting", all.length)}
-        <Button size="sm" variant={filter === "approved" ? "default" : "outline"} onClick={() => setFilter("approved")}>Approved</Button>
-        <Button size="sm" variant={filter === "rejected" ? "default" : "outline"} onClick={() => setFilter("rejected")}>Rejected</Button>
-        <Input placeholder="Search client, fund, ISIN or file" value={search} onChange={(e) => setSearch(e.target.value)}
-          className="ml-auto max-w-xs" aria-label="Search the review queue" />
+        {tab("attention", t("review.tabAttention", { n: attention.length }))}
+        {tab("ready", t("review.tabReady", { n: ready.length }))}
+        {tab("all", t("review.tabAll", { n: all.length }))}
+        {tab("approved", t("review.tabApproved"))}
+        {tab("rejected", t("review.tabRejected"))}
+        <Input placeholder={t("review.search")} value={search} onChange={(e) => setSearch(e.target.value)}
+          className="ms-auto max-w-xs" aria-label={t("review.search")} />
       </div>
 
       {canWrite && filter === "ready" && ready.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
-          <span className="flex-1">These have a matched client, value, date, currency and type, and nothing flagged.</span>
-          <Button size="sm" disabled={!!bulk && bulk.startsWith("Approving")} onClick={() => void approveAllReady()}>
-            Approve all {ready.length}
+          <span className="flex-1">{t("review.readyNote")}</span>
+          <Button size="sm" disabled={bulkBusy} onClick={() => void approveAllReady()}>
+            {t("review.approveAll", { n: ready.length })}
           </Button>
         </div>
       )}
@@ -138,31 +143,29 @@ function ReviewPage() {
 
       {(filter === "approved" || filter === "rejected") && (
         <p className="mb-3 text-sm text-muted-foreground">
-          {filter === "approved"
-            ? "Approved holdings, newest first. Open one and click Undo approval to send it back to review."
-            : "Rejected holdings. Open one and click Restore to send it back to review."}
+          {filter === "approved" ? t("review.approvedHint") : t("review.rejectedHint")}
         </p>
       )}
       {records.isLoading || ((filter === "approved" || filter === "rejected") && done.isLoading) ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : records.error ? (
-        <p role="alert" className="text-sm text-destructive">Couldn't load the queue: {records.error.message}</p>
+        <p role="alert" className="text-sm text-destructive">{t("common.couldntLoad", { error: records.error.message })}</p>
       ) : rows.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
           {all.length === 0
-            ? <>Nothing to review. Upload a file or check email in the <Link to="/inbox" className="underline">Inbox</Link>.</>
-            : "Nothing in this view."}
+            ? <Link to="/inbox" className="underline">{t("review.empty")}</Link>
+            : t("review.emptyView")}
         </div>
       ) : (
         <div className="rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Client</TableHead>
-                <TableHead>Holding</TableHead>
-                <TableHead className="text-right">Value</TableHead>
-                <TableHead>As of</TableHead>
-                <TableHead>Check</TableHead>
+                <TableHead>{t("review.colClient")}</TableHead>
+                <TableHead>{t("review.colHolding")}</TableHead>
+                <TableHead className="text-end">{t("review.colValue")}</TableHead>
+                <TableHead>{t("review.colAsOf")}</TableHead>
+                <TableHead>{t("review.colCheck")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -172,26 +175,28 @@ function ReviewPage() {
                   <TableCell className="max-w-48">
                     <div className="font-medium" dir="auto">{r.entities?.display_name ?? r.investor_name ?? "—"}</div>
                     <div className="text-xs text-muted-foreground" dir="auto">
-                      {r.entities ? (r.investor_name !== r.entities.display_name ? `as "${r.investor_name}"` : "") : "Not matched"}
+                      {r.entities
+                        ? (r.investor_name !== r.entities.display_name ? t("review.asWritten", { name: r.investor_name ?? "" }) : "")
+                        : t("review.notMatched")}
                     </div>
                   </TableCell>
                   <TableCell className="max-w-64">
                     <div dir="auto">{r.fund_name ?? "—"}</div>
                     <div className="text-xs text-muted-foreground">
-                      {[r.isin, CLASS_LABEL[r.asset_class]].filter(Boolean).join(" · ")}
+                      {[r.isin, t(`class.${r.asset_class}`)].filter(Boolean).join(" · ")}
                     </div>
-                    <div className="truncate text-xs text-muted-foreground">{SOURCE_LABELS[r.source]} · {r.raw_files?.filename ?? ""}</div>
+                    <div className="truncate text-xs text-muted-foreground" dir="auto">{t(`source.${r.source}`)} · {r.raw_files?.filename ?? ""}</div>
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-right tabular-nums">{money(r.nav, r.currency)}</TableCell>
-                  <TableCell className="whitespace-nowrap">{r.as_of_date ?? "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap text-end tabular-nums">{money(r.nav, r.currency, locale)}</TableCell>
+                  <TableCell className="whitespace-nowrap">{date(r.as_of_date)}</TableCell>
                   <TableCell className="max-w-56">
                     <div className="flex flex-wrap gap-1">
-                      {r.status === "approved" && <Badge variant="secondary">Approved</Badge>}
-                      {r.status === "rejected" && <Badge variant="outline">Rejected</Badge>}
-                      {r.status === "flagged" && <Badge variant="destructive">Flagged</Badge>}
+                      {r.status === "approved" && <Badge variant="secondary">{t("review.badge.approved")}</Badge>}
+                      {r.status === "rejected" && <Badge variant="outline">{t("review.badge.rejected")}</Badge>}
+                      {r.status === "flagged" && <Badge variant="destructive">{t("review.badge.flagged")}</Badge>}
                       {r.status === "approved" || r.status === "rejected" ? null : r.flags.length === 0 && r.status !== "flagged"
-                        ? <Badge variant="secondary">Ready</Badge>
-                        : r.flags.map((f) => <Badge key={f} variant="outline">{flagLabel(f)}</Badge>)}
+                        ? <Badge variant="secondary">{t("review.badge.ready")}</Badge>
+                        : r.flags.map((f) => <Badge key={f} variant="outline">{flagLabel(f, t)}</Badge>)}
                     </div>
                   </TableCell>
                 </TableRow>

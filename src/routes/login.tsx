@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { LanguageSwitch, useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/login")({
   head: () => ({ meta: [{ title: "Sign in | Family Office CRM" }] }),
@@ -15,6 +16,7 @@ export const Route = createFileRoute("/login")({
 
 function LoginPage() {
   const { session, loading } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
@@ -44,7 +46,7 @@ function LoginPage() {
     } else if (mode === "signup") {
       setMessage({
         kind: "info",
-        text: "Account created. If email confirmation is on, confirm from your inbox, then sign in. An admin must assign you a role before you can see data.",
+        text: t("login.created"),
       });
       setMode("signin");
     }
@@ -54,20 +56,23 @@ function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-muted/40 px-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>Family Office CRM</CardTitle>
+          <div className="flex items-start justify-between gap-2">
+            <CardTitle>{t("app.name")}</CardTitle>
+            <LanguageSwitch />
+          </div>
           <CardDescription>
-            {mode === "signin" ? "Sign in with your work email." : "Create an account with your work email."}
+            {mode === "signin" ? t("login.signinHint") : t("login.signupHint")}
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={onSubmit} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <Input id="email" type="email" autoComplete="email" required value={email}
+              <Label htmlFor="email">{t("login.email")}</Label>
+              <Input id="email" type="email" dir="ltr" autoComplete="email" required value={email}
                 onChange={(e) => setEmail(e.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">{t("login.password")}</Label>
               <Input id="password" type="password" required minLength={8}
                 autoComplete={mode === "signin" ? "current-password" : "new-password"}
                 value={password} onChange={(e) => setPassword(e.target.value)} />
@@ -79,12 +84,12 @@ function LoginPage() {
               </p>
             )}
             <Button type="submit" className="w-full" disabled={busy}>
-              {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}
+              {busy ? t("login.wait") : mode === "signin" ? t("login.signin") : t("login.create")}
             </Button>
           </form>
           <button type="button" className="mt-4 w-full text-center text-sm text-muted-foreground hover:text-foreground"
             onClick={() => { setMode(mode === "signin" ? "signup" : "signin"); setMessage(null); }}>
-            {mode === "signin" ? "No account yet? Create one" : "Already have an account? Sign in"}
+            {mode === "signin" ? t("login.toSignup") : t("login.toSignin")}
           </button>
         </CardContent>
       </Card>

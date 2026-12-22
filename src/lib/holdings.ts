@@ -55,9 +55,10 @@ export function groupHoldings<T extends HoldingLike>(holdings: T[]): { groups: G
   return { groups, totals };
 }
 
-export function formatTotals(t: Totals): string {
+/** "1,500 USD · 200 ILS". Pass a locale (e.g. "he-IL") for the reader's number format. */
+export function formatTotals(t: Totals, locale = "en-US", noCurrency = "(no currency)"): string {
   const parts = Object.entries(t)
     .sort((a, b) => b[1] - a[1])
-    .map(([ccy, v]) => `${v.toLocaleString("en-US", { maximumFractionDigits: 0 })} ${ccy === "?" ? "(no currency)" : ccy}`);
+    .map(([ccy, v]) => `${v.toLocaleString(locale, { maximumFractionDigits: 0 })} ${ccy === "?" ? noCurrency : ccy}`);
   return parts.length ? parts.join(" · ") : "—";
 }

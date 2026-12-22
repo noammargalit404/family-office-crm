@@ -8,52 +8,51 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { revokeCorrection, type CorrectionRow } from "@/lib/review-actions";
+import { useI18n } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/i18n/en";
+import { CanonicalNameError, revokeCorrection, type CorrectionRow, type RevokeEffect } from "@/lib/review-actions";
 
 export const Route = createFileRoute("/_app/corrections")({
   head: () => ({ meta: [{ title: "Corrections | Family Office CRM" }] }),
   component: CorrectionsPage,
 });
 
-const STAGE_LABELS: Record<string, string> = {
-  entity_match: "Client name",
-  extraction: "Value / date / currency",
-  classification: "Asset type",
-  dedup: "Duplicate rule",
-};
+const STAGES = ["entity_match", "extraction", "classification", "dedup"];
+const STATUSES = ["active", "superseded", "revoked"];
 
-const STATUS_LABELS: Record<string, string> = {
-  active: "In use",
-  superseded: "Replaced by a newer fix",
-  revoked: "Revoked",
-};
+function effectText(e: RevokeEffect, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
+  if (e.kind === "unlinked") return e.waiting ? t("corr.effect.unlinkedWaiting", { n: e.waiting }) : t("corr.effect.unlinked");
+  return t(`corr.effect.${e.kind}`);
+}
 
 function RevokeButton({ c, onDone }: { c: CorrectionRow; onDone: (msg: string) => void }) {
+  const { t } = useI18n();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (!confirming) return <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setConfirming(true)}>Revoke</Button>;
+  if (!confirming) return <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setConfirming(true)}>{t("corr.revoke")}</Button>;
   return (
     <div className="flex justify-end gap-1">
       <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy}
         onClick={async () => {
           setBusy(true);
           try {
-            onDone(`Revoked. ${await revokeCorrection(c)}`);
+            onDone(`${t("corr.revoked")} ${effectText(await revokeCorrection(c), t)}`);
           } catch (e) {
-            onDone(`Couldn't revoke: ${e instanceof Error ? e.message : String(e)}`);
+            onDone(t("corr.revokeFailed", { error: e instanceof CanonicalNameError ? t("corr.canonical") : e instanceof Error ? e.message : String(e) }));
             setBusy(false);
             setConfirming(false);
           }
         }}>
-        {busy ? "Revoking…" : "Confirm revoke"}
+        {busy ? t("corr.revoking") : t("corr.confirm")}
       </Button>
-      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setConfirming(false)}>{t("common.cancel")}</Button>
     </div>
   );
 }
 
 function CorrectionsPage() {
   const { canWrite } = useAuth();
+  const { t, dateTime } = useI18n();
   const qc = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
   const rows = useQuery({
@@ -71,46 +70,46 @@ function CorrectionsPage() {
 
   return (
     <PagePlaceholder
-      title="Corrections"
-      description="Every manual fix made in the Review queue. Fixes in use are applied automatically when the same mistake appears in a later file. Revoke a fix that was a mistake."
+      title={t("corr.title")}
+      description={t("corr.desc")}
     >
       {message && <p className="mb-3 text-sm" role="status">{message}</p>}
       {rows.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : rows.error ? (
-        <p role="alert" className="text-sm text-destructive">Couldn't load corrections: {rows.error.message}</p>
+        <p role="alert" className="text-sm text-destructive">{t("common.couldntLoad", { error: rows.error.message })}</p>
       ) : (rows.data ?? []).length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          No corrections yet. They appear here when you match a client, fix a value or set an asset type in the Review queue.
+          {t("corr.none")}
         </div>
       ) : (
         <div className="rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>When</TableHead>
-                <TableHead>What</TableHead>
-                <TableHead>Fix</TableHead>
-                <TableHead>Status</TableHead>
-                {canWrite && <TableHead><span className="sr-only">Revoke</span></TableHead>}
+                <TableHead>{t("corr.colWhen")}</TableHead>
+                <TableHead>{t("corr.colWhat")}</TableHead>
+                <TableHead>{t("corr.colFix")}</TableHead>
+                <TableHead>{t("corr.colStatus")}</TableHead>
+                {canWrite && <TableHead><span className="sr-only">{t("corr.revoke")}</span></TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.data!.map((c) => (
                 <TableRow key={c.id} className={c.status === "active" ? "" : "text-muted-foreground"}>
-                  <TableCell className="whitespace-nowrap">{new Date(c.created_at).toLocaleString()}</TableCell>
+                  <TableCell className="whitespace-nowrap">{dateTime(c.created_at)}</TableCell>
                   <TableCell className="max-w-72">
-                    <div>{STAGE_LABELS[c.stage] ?? c.stage}</div>
+                    <div>{STAGES.includes(c.stage) ? t(`corr.stage.${c.stage}` as MessageKey) : c.stage}</div>
                     <div className="truncate text-xs text-muted-foreground" dir="auto" title={c.reason ?? c.scope_key}>{c.reason ?? c.scope_key}</div>
                   </TableCell>
                   <TableCell className="max-w-48 truncate tabular-nums" dir="auto">
                     {c.original_value ?? "—"} → {c.corrected_value ?? "—"}
                   </TableCell>
                   <TableCell>
-                    <Badge variant={c.status === "active" ? "secondary" : "outline"}>{STATUS_LABELS[c.status] ?? c.status}</Badge>
+                    <Badge variant={c.status === "active" ? "secondary" : "outline"}>{STATUSES.includes(c.status) ? t(`corr.status.${c.status}` as MessageKey) : c.status}</Badge>
                   </TableCell>
                   {canWrite && (
-                    <TableCell className="text-right">
+                    <TableCell className="text-end">
                       {c.status === "active" && (
                         <RevokeButton c={c} onDone={(msg) => {
                           setMessage(msg);

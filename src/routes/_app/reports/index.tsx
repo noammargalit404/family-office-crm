@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { formatTotals, type Totals } from "@/lib/holdings";
+import { LANGUAGES, useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_app/reports/")({
   head: () => ({ meta: [{ title: "Reports | Family Office CRM" }] }),
@@ -16,6 +17,8 @@ export const Route = createFileRoute("/_app/reports/")({
 type Summary = { id: string; name: string; holdings: number; totals: Totals; oldest: string | null; newest: string | null };
 
 function ReportsPage() {
+  const { t, lang, date } = useI18n();
+  const locale = LANGUAGES[lang].locale;
   const data = useQuery({
     queryKey: ["reports", "summary"],
     queryFn: async () => {
@@ -44,45 +47,45 @@ function ReportsPage() {
 
   return (
     <PagePlaceholder
-      title="Reports"
-      description="Create a report for a client from approved figures only. Choose what to include, add a note, then print or save it as a PDF."
+      title={t("reports.title")}
+      description={t("reports.desc")}
     >
       {data.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : data.error ? (
-        <p role="alert" className="text-sm text-destructive">Couldn't load clients: {data.error.message}</p>
+        <p role="alert" className="text-sm text-destructive">{t("common.couldntLoad", { error: data.error.message })}</p>
       ) : (data.data ?? []).length === 0 ? (
-        <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">No clients yet.</div>
+        <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{t("reports.noClients")}</div>
       ) : (
         <div className="rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Client</TableHead>
-                <TableHead className="text-right">Approved holdings</TableHead>
-                <TableHead>Total</TableHead>
-                <TableHead>Valuation dates</TableHead>
-                <TableHead><span className="sr-only">Report</span></TableHead>
+                <TableHead>{t("reports.colClient")}</TableHead>
+                <TableHead className="text-end">{t("reports.colApproved")}</TableHead>
+                <TableHead>{t("reports.colTotal")}</TableHead>
+                <TableHead>{t("reports.colDates")}</TableHead>
+                <TableHead><span className="sr-only">{t("reports.create")}</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.data!.map((s) => (
                 <TableRow key={s.id}>
                   <TableCell className="font-medium" dir="auto">{s.name}</TableCell>
-                  <TableCell className="text-right tabular-nums">{s.holdings}</TableCell>
-                  <TableCell className="tabular-nums">{s.holdings ? formatTotals(s.totals) : "—"}</TableCell>
+                  <TableCell className="text-end tabular-nums">{s.holdings}</TableCell>
+                  <TableCell className="tabular-nums">{s.holdings ? formatTotals(s.totals, locale) : "—"}</TableCell>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
-                    {s.oldest ? (s.oldest === s.newest ? s.oldest : `${s.oldest} to ${s.newest}`) : "—"}
+                    {s.oldest ? (s.oldest === s.newest ? date(s.oldest) : t("reports.dateRange", { from: date(s.oldest), to: date(s.newest) })) : "—"}
                   </TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="text-end">
                     {s.holdings > 0 ? (
                       <Button asChild size="sm" variant="outline">
                         <Link to="/reports/$clientId" params={{ clientId: s.id }}>
-                          <FileText className="mr-1 h-4 w-4" aria-hidden /> Create report
+                          <FileText className="me-1 h-4 w-4" aria-hidden /> {t("reports.create")}
                         </Link>
                       </Button>
                     ) : (
-                      <span className="text-xs text-muted-foreground">Nothing approved yet</span>
+                      <span className="text-xs text-muted-foreground">{t("reports.nothing")}</span>
                     )}
                   </TableCell>
                 </TableRow>

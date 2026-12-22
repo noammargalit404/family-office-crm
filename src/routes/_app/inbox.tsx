@@ -15,9 +15,11 @@ import { useAuth } from "@/lib/auth";
 import { checkEmailNow } from "@/lib/email.functions";
 import { readFile } from "@/lib/read.functions";
 import {
-  ACCEPTED_EXTENSIONS, MAX_FILE_BYTES, SOURCE_LABELS, detectSource, formatBytes,
+  ACCEPTED_EXTENSIONS, MAX_FILE_BYTES, detectSource, formatBytes,
   hasAcceptedExtension, sha256Hex, storagePath, type SourceKind,
 } from "@/lib/files";
+import { useI18n } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/i18n/en";
 
 const BUCKET = "raw-files";
 
@@ -28,24 +30,15 @@ export const Route = createFileRoute("/_app/inbox")({
 
 type UploadResult = { name: string; size: number; outcome: "stored" | "duplicate" | "error"; detail?: string };
 
-const EMAIL_STATUS_LABELS: Record<string, string> = {
-  imported: "Imported",
-  no_attachment: "No attachment: task created",
-  unsupported: "Unsupported file: task created",
-  failed: "Failed",
-};
+const EMAIL_STATUS = ["imported", "no_attachment", "unsupported", "failed"];
 
 type EmailSummary = Awaited<ReturnType<typeof checkEmailNow>>;
 
-const STATUS_LABELS: Record<string, string> = {
-  stored: "Not read yet",
-  extracted: "Read",
-  needs_ai: "Needs AI",
-  failed: "Couldn't read",
-};
+const FILE_STATUS = ["stored", "extracted", "needs_ai", "failed"];
 
 function InboxPage() {
   const { canWrite } = useAuth();
+  const { t, dateTime } = useI18n();
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<SourceKind | "auto">("auto");
@@ -62,7 +55,7 @@ function InboxPage() {
     if (!todo) {
       const { data, error } = await supabase.from("raw_files").select("id").eq("status", "stored")
         .order("received_at", { ascending: true }).limit(20);
-      if (error) { setReadLog([`Couldn't list files to read: ${error.message}`]); return; }
+      if (error) { setReadLog([t("inbox.readListFail", { error: error.message })]); return; }
       todo = data.map((d) => d.id);
     }
     if (todo.length === 0) return;
@@ -73,10 +66,10 @@ function InboxPage() {
       try {
         const r = await readFile({ data: { rawFileId: id } });
         log.push(r.ok
-          ? `${r.filename}: ${r.records} holding${r.records === 1 ? "" : "s"} read${r.method === "ai" ? " by AI" : ""}`
-          : `${r.filename}: couldn't read (${r.error})`);
+          ? t(r.method === "ai" ? "inbox.readOkAi" : "inbox.readOk", { name: r.filename, n: r.records })
+          : t("inbox.readFail", { name: r.filename, error: r.error ?? "" }));
       } catch (e) {
-        log.push(`${f?.filename ?? id}: couldn't read (${e instanceof Error ? e.message : String(e)})`);
+        log.push(t("inbox.readFail", { name: f?.filename ?? id, error: e instanceof Error ? e.message : String(e) }));
       }
       setReadLog([...log]);
       await qc.invalidateQueries({ queryKey: ["raw_files"] });
@@ -133,17 +126,17 @@ function InboxPage() {
   async function uploadOne(file: File): Promise<UploadResult> {
     const base = { name: file.name, size: file.size };
     if (!hasAcceptedExtension(file.name)) {
-      return { ...base, outcome: "error", detail: `Not a supported file type (${ACCEPTED_EXTENSIONS.join(", ")})` };
+      return { ...base, outcome: "error", detail: t("inbox.badType", { types: ACCEPTED_EXTENSIONS.join(", ") }) };
     }
     if (file.size > MAX_FILE_BYTES) {
-      return { ...base, outcome: "error", detail: `Larger than ${formatBytes(MAX_FILE_BYTES)}` };
+      return { ...base, outcome: "error", detail: t("inbox.tooLarge", { size: formatBytes(MAX_FILE_BYTES) }) };
     }
     try {
       const sha = await sha256Hex(file);
       const existing = await supabase.from("raw_files").select("filename").eq("sha256", sha).maybeSingle();
       if (existing.error) throw existing.error;
       if (existing.data) {
-        return { ...base, outcome: "duplicate", detail: `Same content as "${existing.data.filename}", already in the inbox` };
+        return { ...base, outcome: "duplicate", detail: t("inbox.duplicateOf", { name: existing.data.filename }) };
       }
       const path = storagePath(sha, file.name);
       const up = await supabase.storage.from(BUCKET).upload(path, file, {
@@ -161,7 +154,7 @@ function InboxPage() {
         note: `Uploaded manually (${formatBytes(file.size)})`,
       });
       if (error) {
-        if (error.code === "23505") return { ...base, outcome: "duplicate", detail: "Already in the inbox" };
+        if (error.code === "23505") return { ...base, outcome: "duplicate", detail: t("inbox.alreadyIn") };
         throw error;
       }
       return { ...base, outcome: "stored" };
@@ -188,7 +181,7 @@ function InboxPage() {
   async function download(path: string, filename: string) {
     const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, 60, { download: filename });
     if (error) {
-      setResults([{ name: filename, size: 0, outcome: "error", detail: `Download failed: ${error.message}` }]);
+      setResults([{ name: filename, size: 0, outcome: "error", detail: t("inbox.downloadFailed", { error: error.message }) }]);
       return;
     }
     window.location.assign(data.signedUrl);
@@ -202,8 +195,8 @@ function InboxPage() {
 
   return (
     <PagePlaceholder
-      title="Inbox"
-      description="Statements and bank-feed files. Each file is kept unchanged for audit; uploading the same file twice is skipped."
+      title={t("inbox.title")}
+      description={t("inbox.desc")}
     >
       {canWrite ? (
         <div
@@ -213,29 +206,27 @@ function InboxPage() {
           className={`rounded-lg border-2 border-dashed p-6 text-center transition-colors ${dragOver ? "border-primary bg-primary/5" : "border-border"}`}
         >
           <Upload className="mx-auto h-6 w-6 text-muted-foreground" aria-hidden />
-          <p className="mt-2 text-sm">Drop PDF, Excel or CSV files here</p>
+          <p className="mt-2 text-sm">{t("inbox.drop")}</p>
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
             <Select value={source} onValueChange={(v) => setSource(v as SourceKind | "auto")}>
-              <SelectTrigger className="w-60" aria-label="Source of these files"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="w-60" aria-label={t("inbox.colSource")}><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="auto">Source: detect from file name</SelectItem>
+                <SelectItem value="auto">{t("inbox.sourceAuto")}</SelectItem>
                 {(["sanapir", "apex", "fund_report", "manual"] as SourceKind[]).map((s) => (
-                  <SelectItem key={s} value={s}>Source: {SOURCE_LABELS[s]}</SelectItem>
+                  <SelectItem key={s} value={s}>{t("inbox.sourceIs", { source: t(`source.${s}`) })}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <Button type="button" disabled={busy} onClick={() => inputRef.current?.click()}>
-              {busy ? "Uploading…" : "Choose files"}
+              {busy ? t("inbox.uploading") : t("inbox.choose")}
             </Button>
             <input ref={inputRef} type="file" multiple hidden accept={ACCEPTED_EXTENSIONS.join(",")}
               onChange={(e) => void handleFiles(e.target.files)} />
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Use synthetic or test files until the app is approved for real client data.
-          </p>
+          <p className="mt-3 text-xs text-muted-foreground">{t("inbox.testOnly")}</p>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">Only Admin and Operations users can upload files.</p>
+        <p className="text-sm text-muted-foreground">{t("inbox.onlyOps")}</p>
       )}
 
       {results.length > 0 && (
@@ -243,7 +234,7 @@ function InboxPage() {
           {results.map((r, i) => (
             <li key={`${r.name}-${i}`} className={r.outcome === "error" ? "text-destructive" : r.outcome === "duplicate" ? "text-muted-foreground" : ""}>
               <span dir="auto">{r.name}</span>:{" "}
-              {r.outcome === "stored" ? "uploaded" : r.outcome === "duplicate" ? "skipped" : "failed"}
+              {r.outcome === "stored" ? t("inbox.uploaded") : r.outcome === "duplicate" ? t("inbox.skipped") : t("inbox.failed")}
               {r.detail ? ` (${r.detail})` : ""}
             </li>
           ))}
@@ -254,24 +245,26 @@ function InboxPage() {
         <div className="flex flex-wrap items-center gap-3">
           <Mail className="h-5 w-5 text-muted-foreground" aria-hidden />
           <div className="flex-1">
-            <h2 className="text-base font-semibold">Email inbox</h2>
-            <p className="text-sm text-muted-foreground">
-              Imports PDF, Excel and CSV attachments from the connected statements mailbox (last 30 days). Emails without an attachment become a task.
-            </p>
+            <h2 className="text-base font-semibold">{t("inbox.emailTitle")}</h2>
+            <p className="text-sm text-muted-foreground">{t("inbox.emailDesc")}</p>
           </div>
           {canWrite && (
             <Button type="button" variant="outline" disabled={checking} onClick={() => void onCheckEmail()}>
-              {checking ? "Checking…" : "Check email now"}
+              {checking ? t("inbox.checking") : t("inbox.checkEmail")}
             </Button>
           )}
         </div>
         {emailResult && (
           <p role={emailResult.ok ? "status" : "alert"} className={`mt-3 text-sm ${emailResult.ok ? "" : "text-destructive"}`}>
             {emailResult.ok
-              ? `Checked ${emailResult.summary.checked} emails: ${emailResult.summary.newEmails} new, ${emailResult.summary.filesImported} files imported, ` +
-                `${emailResult.summary.duplicates} duplicates skipped, ${emailResult.summary.tasksCreated} tasks created` +
-                (emailResult.summary.failed ? `, ${emailResult.summary.failed} failed (${emailResult.summary.errors.join("; ")})` : ".")
-              : `Email check failed: ${emailResult.error}`}
+              ? t("inbox.emailResult", {
+                  checked: emailResult.summary.checked, newEmails: emailResult.summary.newEmails,
+                  files: emailResult.summary.filesImported, duplicates: emailResult.summary.duplicates,
+                  tasks: emailResult.summary.tasksCreated,
+                }) + (emailResult.summary.failed
+                  ? ` ${t("inbox.emailFailedSome", { failed: emailResult.summary.failed, errors: emailResult.summary.errors.join("; ") })}`
+                  : "")
+              : t("inbox.emailFailed", { error: emailResult.error })}
           </p>
         )}
         {(emails.data ?? []).length > 0 && (
@@ -279,24 +272,24 @@ function InboxPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Received</TableHead>
-                  <TableHead>Files</TableHead>
-                  <TableHead>Result</TableHead>
+                  <TableHead>{t("inbox.colEmail")}</TableHead>
+                  <TableHead>{t("inbox.colReceived")}</TableHead>
+                  <TableHead>{t("inbox.colFiles")}</TableHead>
+                  <TableHead>{t("inbox.colResult")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {emails.data!.map((m) => (
                   <TableRow key={m.id}>
                     <TableCell className="max-w-80">
-                      <div className="truncate font-medium" dir="auto" title={m.subject ?? ""}>{m.subject ?? "(no subject)"}</div>
-                      <div className="truncate text-xs text-muted-foreground" title={m.sender ?? ""}>{m.sender}</div>
+                      <div className="truncate font-medium" dir="auto" title={m.subject ?? ""}>{m.subject ?? t("inbox.noSubject")}</div>
+                      <div className="truncate text-xs text-muted-foreground" dir="auto" title={m.sender ?? ""}>{m.sender}</div>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{m.received_at ? new Date(m.received_at).toLocaleString() : "—"}</TableCell>
-                    <TableCell className="tabular-nums">{m.imported_count} / {m.attachment_count}</TableCell>
+                    <TableCell className="whitespace-nowrap">{m.received_at ? dateTime(m.received_at) : "—"}</TableCell>
+                    <TableCell className="tabular-nums" dir="ltr">{m.imported_count} / {m.attachment_count}</TableCell>
                     <TableCell>
                       <Badge variant={m.status === "failed" ? "destructive" : "secondary"} title={m.note ?? ""}>
-                        {EMAIL_STATUS_LABELS[m.status] ?? m.status}
+                        {EMAIL_STATUS.includes(m.status) ? t(`inbox.email.${m.status}` as MessageKey) : m.status}
                       </Badge>
                     </TableCell>
                   </TableRow>
@@ -311,7 +304,7 @@ function InboxPage() {
         <div className="mt-6 rounded-lg border bg-muted/30 p-4 text-sm" aria-live="polite">
           <div className="flex items-center gap-2 font-medium">
             <FileSearch className="h-4 w-4" aria-hidden />
-            {reading ? `Reading ${reading}…` : "Reading finished. Results are in the Review queue."}
+            {reading ? t("inbox.reading", { name: reading }) : t("inbox.readingDone")}
           </div>
           {readLog.length > 0 && (
             <ul className="mt-2 space-y-0.5 text-muted-foreground">
@@ -322,55 +315,55 @@ function InboxPage() {
       )}
 
       <div className="mt-8 flex flex-wrap items-center gap-2">
-        <h2 className="flex-1 text-base font-semibold">Received files</h2>
+        <h2 className="flex-1 text-base font-semibold">{t("inbox.received")}</h2>
         {canWrite && (files.data ?? []).some((f) => f.status === "stored") && (
           <Button type="button" variant="outline" size="sm" disabled={!!reading} onClick={() => void readFiles()}>
-            Read new files
+            {t("inbox.readNew")}
           </Button>
         )}
       </div>
       {files.isLoading ? (
-        <p className="mt-2 text-sm text-muted-foreground">Loading…</p>
+        <p className="mt-2 text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : files.error ? (
-        <p role="alert" className="mt-2 text-sm text-destructive">Couldn't load files: {files.error.message}</p>
+        <p role="alert" className="mt-2 text-sm text-destructive">{t("common.couldntLoad", { error: files.error.message })}</p>
       ) : (files.data ?? []).length === 0 ? (
-        <div className="mt-2 rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">No files yet.</div>
+        <div className="mt-2 rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{t("inbox.noFiles")}</div>
       ) : (
         <div className="mt-2 rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>File</TableHead>
-                <TableHead>Source</TableHead>
-                <TableHead>Received</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead><span className="sr-only">Read</span></TableHead>
-                <TableHead className="w-10"><span className="sr-only">Download</span></TableHead>
+                <TableHead>{t("inbox.colFile")}</TableHead>
+                <TableHead>{t("inbox.colSource")}</TableHead>
+                <TableHead>{t("inbox.colReceived")}</TableHead>
+                <TableHead>{t("inbox.colStatus")}</TableHead>
+                <TableHead><span className="sr-only">{t("inbox.read")}</span></TableHead>
+                <TableHead className="w-10"><span className="sr-only">{t("inbox.colFile")}</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {files.data!.map((f) => (
                 <TableRow key={f.id}>
                   <TableCell className="max-w-72 truncate" dir="auto" title={f.filename}>{f.filename}</TableCell>
-                  <TableCell>{SOURCE_LABELS[f.source]}</TableCell>
-                  <TableCell className="whitespace-nowrap">{new Date(f.received_at).toLocaleString()}</TableCell>
+                  <TableCell>{t(`source.${f.source}`)}</TableCell>
+                  <TableCell className="whitespace-nowrap">{dateTime(f.received_at)}</TableCell>
                   <TableCell>
                     <Badge variant={f.status === "failed" ? "destructive" : "secondary"} title={f.note ?? ""}>
-                      {STATUS_LABELS[f.status] ?? f.status}
+                      {FILE_STATUS.includes(f.status) ? t(`fileStatus.${f.status}` as MessageKey) : f.status}
                     </Badge>
                     {f.note && f.status !== "stored" && (
-                      <div className="mt-1 max-w-56 truncate text-xs text-muted-foreground" title={f.note}>{f.note}</div>
+                      <div className="mt-1 max-w-56 truncate text-xs text-muted-foreground" dir="auto" title={f.note}>{f.note}</div>
                     )}
                   </TableCell>
                   <TableCell>
                     {canWrite && (
                       <Button variant="ghost" size="sm" disabled={!!reading} onClick={() => void readFiles([f.id])}>
-                        {f.status === "stored" ? "Read" : "Read again"}
+                        {f.status === "stored" ? t("inbox.read") : t("inbox.readAgain")}
                       </Button>
                     )}
                   </TableCell>
                   <TableCell>
-                    <Button variant="ghost" size="icon" aria-label={`Download ${f.filename}`}
+                    <Button variant="ghost" size="icon" aria-label={t("inbox.download", { name: f.filename })}
                       onClick={() => void download(f.storage_path, f.filename)}>
                       <Download className="h-4 w-4" aria-hidden />
                     </Button>
@@ -381,10 +374,7 @@ function InboxPage() {
           </Table>
         </div>
       )}
-      <p className="mt-3 text-xs text-muted-foreground">
-        Files are read automatically after upload or email import. Excel and CSV files with clear columns are read directly;
-        PDFs and other layouts are read by AI. Everything goes to the Review queue for ops to check.
-      </p>
+      <p className="mt-3 text-xs text-muted-foreground">{t("inbox.footer")}</p>
     </PagePlaceholder>
   );
 }
