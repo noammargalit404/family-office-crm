@@ -12,9 +12,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { ENTITY_TYPE_LABELS, type EntityType } from "@/lib/entities";
 import { ASSET_CLASSES, type AssetClass } from "@/lib/extraction";
-import { SOURCE_LABELS } from "@/lib/files";
 import { flagLabel } from "@/lib/flags";
-import { GROUPS } from "@/lib/holdings";
+import { LANGUAGES, useI18n } from "@/lib/i18n";
 import { suggestClients } from "@/lib/names";
 import {
   approve, createClientAndLink, linkClient, reject, rejectSuggestion, restoreRejected, setAssetClass, setCurrency, setDate,
@@ -31,8 +30,6 @@ export type PanelRecord = QueueRecord & {
   entities: { display_name: string } | null;
 };
 
-const CLASS_LABEL = Object.fromEntries(GROUPS.map((g) => [g.key, g.label])) as Record<AssetClass, string>;
-
 function useClients() {
   return useQuery({
     queryKey: ["entities", "with-aliases"],
@@ -48,12 +45,14 @@ function useClients() {
 export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; onClose: () => void }) {
   const qc = useQueryClient();
   const { canWrite } = useAuth();
+  const { t, lang, dir, date: fmtDate } = useI18n();
+  const locale = LANGUAGES[lang].locale;
   const clients = useClients();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nav, setNav] = useState("");
   const [ccy, setCcy] = useState("");
-  const [date, setDateVal] = useState("");
+  const [dateVal, setDateVal] = useState("");
   const [pick, setPick] = useState("");
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<EntityType>("person");
@@ -88,7 +87,7 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
   const r = record;
   const decided = r.status === "approved" || r.status === "rejected";
   const editable = canWrite && !decided;
-  const nameOf = (id: string) => clients.data?.find((c) => c.id === id)?.display_name ?? "client";
+  const nameOf = (id: string) => clients.data?.find((c) => c.id === id)?.display_name ?? t("panel.client");
   const blockers = approvalBlockers(r);
 
   async function run(action: () => Promise<unknown>, close = false) {
@@ -111,151 +110,149 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
   }
 
   const numOrNull = (s: string) => {
-    const t = s.trim();
-    if (!t) return null;
-    const n = Number(t.replace(/,/g, ""));
-    if (!Number.isFinite(n)) throw new Error("Enter a number, e.g. 1250000.50");
+    const v = s.trim();
+    if (!v) return null;
+    const n = Number(v.replace(/,/g, ""));
+    if (!Number.isFinite(n)) throw new Error(t("panel.enterNumber"));
     return n;
   };
 
   return (
     <Sheet open onOpenChange={(o) => { if (!o) onClose(); }}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
+      <SheetContent side={dir === "rtl" ? "left" : "right"} className="w-full overflow-y-auto sm:max-w-xl">
         <SheetHeader>
-          <SheetTitle dir="auto">{r.fund_name ?? "Holding without a name"}</SheetTitle>
+          <SheetTitle dir="auto">{r.fund_name ?? t("panel.noName")}</SheetTitle>
           <SheetDescription>
-            {SOURCE_LABELS[r.source]} · {r.raw_files?.filename ?? "unknown file"}
-            {r.confidence !== null && r.confidence < 1 && ` · read by AI, ${Math.round(r.confidence * 100)}% confident`}
+            {t(`source.${r.source}`)} · <span dir="auto">{r.raw_files?.filename ?? t("panel.unknownFile")}</span>
+            {r.confidence !== null && r.confidence < 1 && ` · ${t("panel.aiConfidence", { n: Math.round(r.confidence * 100) })}`}
           </SheetDescription>
         </SheetHeader>
 
         <div className="mt-4 space-y-6 text-sm">
           {r.source_snippet && (
             <div className="rounded-md bg-muted/50 p-3 text-xs text-muted-foreground" dir="auto">
-              <div className="mb-1 font-medium text-foreground">As written in the file</div>
+              <div className="mb-1 font-medium text-foreground">{t("panel.asWritten")}</div>
               {r.source_snippet}
             </div>
           )}
 
           {r.flags.length > 0 && (
             <div className="flex flex-wrap gap-1">
-              {r.flags.map((f) => <Badge key={f} variant="outline">{flagLabel(f)}</Badge>)}
+              {r.flags.map((f) => <Badge key={f} variant="outline">{flagLabel(f, t)}</Badge>)}
             </div>
           )}
 
           {/* ---------- client ---------- */}
           <section className="space-y-2">
-            <h3 className="font-semibold">Client</h3>
+            <h3 className="font-semibold">{t("panel.client")}</h3>
             <p className="text-muted-foreground">
-              Name in the file: <span className="text-foreground" dir="auto">{r.investor_name ?? "none"}</span>
+              {t("panel.nameInFile")} <span className="text-foreground" dir="auto">{r.investor_name ?? t("panel.noneName")}</span>
             </p>
             {r.entity_id ? (
-              <p>Matched to <span className="font-medium" dir="auto">{r.entities?.display_name ?? nameOf(r.entity_id)}</span></p>
+              <p>{t("panel.matchedTo")} <span className="font-medium" dir="auto">{r.entities?.display_name ?? nameOf(r.entity_id)}</span></p>
             ) : editable && r.investor_name ? (
               <div className="space-y-3">
                 {suggestions.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-xs text-muted-foreground">Possible matches</div>
+                    <div className="text-xs text-muted-foreground">{t("panel.possible")}</div>
                     {suggestions.map((s) => (
                       <div key={s.entityId} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
                         <span className="flex-1" dir="auto">
-                          {nameOf(s.entityId)} <span className="text-xs text-muted-foreground">({Math.round(s.score * 100)}% similar to "{s.matchedName}")</span>
-                          {s.legalFormDiffers && <Badge variant="outline" className="ml-1 text-xs">company/trust vs person?</Badge>}
+                          {nameOf(s.entityId)} <span className="text-xs text-muted-foreground">{t("panel.similar", { n: Math.round(s.score * 100), name: s.matchedName })}</span>
+                          {s.legalFormDiffers && <Badge variant="outline" className="ms-1 text-xs">{t("panel.legalForm")}</Badge>}
                         </span>
-                        <Button size="sm" disabled={busy} onClick={() => void run(() => linkClient(r, s.entityId))}>Same client</Button>
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => rejectSuggestion(r, s.entityId))}>Not this one</Button>
+                        <Button size="sm" disabled={busy} onClick={() => void run(() => linkClient(r, s.entityId))}>{t("panel.same")}</Button>
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => rejectSuggestion(r, s.entityId))}>{t("panel.notThis")}</Button>
                       </div>
                     ))}
                   </div>
                 )}
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="min-w-48 flex-1">
-                    <Label className="text-xs">Choose a client</Label>
+                    <Label className="text-xs">{t("panel.choose")}</Label>
                     <Select value={pick} onValueChange={setPick}>
-                      <SelectTrigger><SelectValue placeholder="Select…" /></SelectTrigger>
+                      <SelectTrigger><SelectValue placeholder={t("panel.select")} /></SelectTrigger>
                       <SelectContent>
                         {(clients.data ?? []).map((c) => <SelectItem key={c.id} value={c.id}>{c.display_name}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>
-                  <Button size="sm" variant="outline" disabled={busy || !pick} onClick={() => void run(() => linkClient(r, pick))}>Match</Button>
+                  <Button size="sm" variant="outline" disabled={busy || !pick} onClick={() => void run(() => linkClient(r, pick))}>{t("panel.match")}</Button>
                 </div>
                 <div className="flex flex-wrap items-end gap-2">
                   <div className="min-w-48 flex-1">
-                    <Label className="text-xs">Or create a new client</Label>
+                    <Label className="text-xs">{t("panel.orCreate")}</Label>
                     <Input dir="auto" value={newName} onChange={(e) => setNewName(e.target.value)} />
                   </div>
                   <Select value={newType} onValueChange={(v) => setNewType(v as EntityType)}>
                     <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {(Object.keys(ENTITY_TYPE_LABELS) as EntityType[]).map((t) => <SelectItem key={t} value={t}>{ENTITY_TYPE_LABELS[t]}</SelectItem>)}
+                      {(Object.keys(ENTITY_TYPE_LABELS) as EntityType[]).map((et) => <SelectItem key={et} value={et}>{t(`entity.${et}`)}</SelectItem>)}
                     </SelectContent>
                   </Select>
                   <Button size="sm" variant="outline" disabled={busy || !newName.trim()}
-                    onClick={() => void run(() => createClientAndLink(r, newName, newType))}>Create</Button>
+                    onClick={() => void run(() => createClientAndLink(r, newName, newType))}>{t("panel.create")}</Button>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  The match is remembered: future files with the name "{r.investor_name}" link to this client automatically.
-                </p>
+                <p className="text-xs text-muted-foreground">{t("panel.remembered", { name: r.investor_name })}</p>
               </div>
             ) : (
-              <p className="text-muted-foreground">Not matched.</p>
+              <p className="text-muted-foreground">{t("panel.notMatched")}</p>
             )}
           </section>
 
           {/* ---------- values ---------- */}
           <section className="space-y-3">
-            <h3 className="font-semibold">Values</h3>
+            <h3 className="font-semibold">{t("panel.values")}</h3>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-xs" htmlFor="rv-nav">Value</Label>
-                <Input id="rv-nav" inputMode="decimal" value={nav} disabled={!editable || busy} onChange={(e) => setNav(e.target.value)}
+                <Label className="text-xs" htmlFor="rv-nav">{t("panel.value")}</Label>
+                <Input id="rv-nav" inputMode="decimal" dir="ltr" value={nav} disabled={!editable || busy} onChange={(e) => setNav(e.target.value)}
                   onBlur={() => void run(() => setValue(r, numOrNull(nav)))} />
                 {r.extracted_nav !== null && r.extracted_nav !== r.nav && (
-                  <p className="mt-1 text-xs text-muted-foreground">File said {r.extracted_nav.toLocaleString("en-US")}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">{t("panel.fileSaid", { value: r.extracted_nav.toLocaleString(locale) })}</p>
                 )}
               </div>
               <div>
-                <Label className="text-xs" htmlFor="rv-ccy">Currency</Label>
-                <Input id="rv-ccy" maxLength={3} value={ccy} disabled={!editable || busy} onChange={(e) => setCcy(e.target.value.toUpperCase())}
+                <Label className="text-xs" htmlFor="rv-ccy">{t("panel.currency")}</Label>
+                <Input id="rv-ccy" maxLength={3} dir="ltr" value={ccy} disabled={!editable || busy} onChange={(e) => setCcy(e.target.value.toUpperCase())}
                   onBlur={() => void run(() => setCurrency(r, ccy))} />
               </div>
               <div>
-                <Label className="text-xs" htmlFor="rv-date">Valuation date</Label>
-                <Input id="rv-date" type="date" value={date} disabled={!editable || busy} onChange={(e) => setDateVal(e.target.value)}
-                  onBlur={() => void run(() => setDate(r, date || null))} />
+                <Label className="text-xs" htmlFor="rv-date">{t("panel.date")}</Label>
+                <Input id="rv-date" type="date" value={dateVal} disabled={!editable || busy} onChange={(e) => setDateVal(e.target.value)}
+                  onBlur={() => void run(() => setDate(r, dateVal || null))} />
               </div>
               <div>
-                <Label className="text-xs">Asset type</Label>
+                <Label className="text-xs">{t("panel.type")}</Label>
                 <Select value={r.asset_class} disabled={!editable || busy}
                   onValueChange={(v) => void run(() => setAssetClass(r, v as AssetClass))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    {ASSET_CLASSES.map((c) => <SelectItem key={c} value={c}>{CLASS_LABEL[c]}</SelectItem>)}
+                    {ASSET_CLASSES.map((c) => <SelectItem key={c} value={c}>{t(`class.${c}`)}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                {r.isin && <p className="mt-1 text-xs text-muted-foreground">Locked for {r.isin} in every future file</p>}
+                {r.isin && <p className="mt-1 text-xs text-muted-foreground">{t("panel.locked", { isin: r.isin })}</p>}
               </div>
             </div>
             {previous.data && (
               <p className="text-xs text-muted-foreground">
-                Last approved value: {previous.data.nav.toLocaleString("en-US")} {previous.data.currency ?? ""}
-                {previous.data.as_of_date ? ` (as of ${previous.data.as_of_date})` : ""}
+                {t("panel.lastApproved", { value: `${previous.data.nav.toLocaleString(locale)} ${previous.data.currency ?? ""}`.trim() })}
+                {previous.data.as_of_date ? t("panel.lastApprovedAsOf", { date: fmtDate(previous.data.as_of_date) }) : ""}
                 {r.nav !== null && previous.data.nav !== 0 && (!r.currency || !previous.data.currency || r.currency === previous.data.currency)
-                  ? `, change ${((r.nav / previous.data.nav - 1) * 100).toFixed(1)}%`
+                  ? t("panel.change", { pct: ((r.nav / previous.data.nav - 1) * 100).toFixed(1) })
                   : ""}
               </p>
             )}
             {r.unfunded_commitment !== null && (
-              <p className="text-xs text-muted-foreground">Unfunded commitment: {r.unfunded_commitment.toLocaleString("en-US")} {r.currency ?? ""}</p>
+              <p className="text-xs text-muted-foreground">{t("panel.unfunded", { amount: `${r.unfunded_commitment.toLocaleString(locale)} ${r.currency ?? ""}`.trim() })}</p>
             )}
-            <p className="text-xs text-muted-foreground">Changes are saved when you leave a field, and remembered for the same holding in future files.</p>
+            <p className="text-xs text-muted-foreground">{t("panel.savedHint")}</p>
           </section>
 
           {r.notes.length > 0 && (
             <section>
-              <h3 className="font-semibold">Notes</h3>
-              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+              <h3 className="font-semibold">{t("panel.notes")}</h3>
+              <ul className="mt-1 list-disc space-y-0.5 ps-5 text-xs text-muted-foreground">
                 {r.notes.map((n, i) => <li key={i} dir="auto">{n}</li>)}
               </ul>
             </section>
@@ -267,13 +264,11 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
           {canWrite && decided && (
             <section className="space-y-2 border-t pt-4">
               <p className="text-xs text-muted-foreground">
-                {r.status === "approved"
-                  ? "This holding is approved and shown on the client's page and reports. Undoing sends it back to the review queue so you can fix it."
-                  : "This holding was rejected. Restoring sends it back to the review queue."}
+                {r.status === "approved" ? t("panel.decidedApproved") : t("panel.decidedRejected")}
               </p>
               <Button variant="outline" disabled={busy}
                 onClick={() => void run(() => (r.status === "approved" ? undoApproval(r.id) : restoreRejected(r.id)), true)}>
-                {r.status === "approved" ? "Undo approval" : "Restore to review"}
+                {r.status === "approved" ? t("panel.undo") : t("panel.restore")}
               </Button>
             </section>
           )}
@@ -282,24 +277,24 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
           {editable && (
             <section className="space-y-3 border-t pt-4">
               {blockers.length > 0 && (
-                <p className="text-xs text-muted-foreground">Before approving: {blockers.join(" · ")}</p>
+                <p className="text-xs text-muted-foreground">{t("panel.before", { items: blockers.map((b) => t(`blocker.${b}`)).join(" · ") })}</p>
               )}
               <div className="flex flex-wrap gap-2">
                 <Button disabled={busy || blockers.length > 0} onClick={() => void run(() => approve(r), true)}>
-                  <Check className="mr-1 h-4 w-4" aria-hidden /> Approve
+                  <Check className="me-1 h-4 w-4" aria-hidden /> {t("panel.approve")}
                 </Button>
                 <Button variant="outline" disabled={busy} onClick={() => void run(() => toggleFlagged(r))}>
-                  <Flag className="mr-1 h-4 w-4" aria-hidden /> {r.status === "flagged" ? "Remove flag" : "Flag for follow-up"}
+                  <Flag className="me-1 h-4 w-4" aria-hidden /> {r.status === "flagged" ? t("panel.unflag") : t("panel.flag")}
                 </Button>
               </div>
               <div className="flex flex-wrap items-end gap-2">
                 <div className="min-w-48 flex-1">
-                  <Label className="text-xs" htmlFor="rv-reason">Reject (not a real holding, duplicate, wrong file…)</Label>
-                  <Input id="rv-reason" placeholder="Reason (optional)" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
+                  <Label className="text-xs" htmlFor="rv-reason">{t("panel.rejectLabel")}</Label>
+                  <Input id="rv-reason" dir="auto" placeholder={t("panel.reason")} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
                 </div>
                 <Button variant="outline" className="text-destructive" disabled={busy}
                   onClick={() => void run(() => reject(r, rejectReason), true)}>
-                  <X className="mr-1 h-4 w-4" aria-hidden /> Reject
+                  <X className="me-1 h-4 w-4" aria-hidden /> {t("panel.reject")}
                 </Button>
               </div>
             </section>

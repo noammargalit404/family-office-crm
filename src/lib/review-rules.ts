@@ -61,14 +61,16 @@ export function recomputeFlags(
   return [...flags, ...kept];
 }
 
-/** What must be fixed before a holding can be approved. Other flags are warnings only. */
-export function approvalBlockers(r: ReviewRecord): string[] {
-  const b: string[] = [];
-  if (!r.entity_id) b.push("Match it to a client");
-  if (r.nav === null) b.push("Enter the value");
-  if (!r.as_of_date) b.push("Enter the valuation date");
-  if (!r.currency) b.push("Enter the currency");
-  if (r.asset_class === "unknown") b.push("Set the asset type");
+export type Blocker = "client" | "value" | "date" | "currency" | "type";
+
+/** What must be fixed before a holding can be approved (codes; the screen translates them). Other flags are warnings only. */
+export function approvalBlockers(r: ReviewRecord): Blocker[] {
+  const b: Blocker[] = [];
+  if (!r.entity_id) b.push("client");
+  if (r.nav === null) b.push("value");
+  if (!r.as_of_date) b.push("date");
+  if (!r.currency) b.push("currency");
+  if (r.asset_class === "unknown") b.push("type");
   return b;
 }
 

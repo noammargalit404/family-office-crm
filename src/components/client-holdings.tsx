@@ -8,9 +8,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import type { AssetClass } from "@/lib/extraction";
-import { SOURCE_LABELS, type SourceKind } from "@/lib/files";
+import type { SourceKind } from "@/lib/files";
 import { flagLabel } from "@/lib/flags";
 import { formatTotals, groupHoldings, type HoldingLike } from "@/lib/holdings";
+import { LANGUAGES, useI18n } from "@/lib/i18n";
 import { undoApproval } from "@/lib/review-actions";
 
 type Row = HoldingLike & {
@@ -20,9 +21,9 @@ type Row = HoldingLike & {
   flags?: string[];
 };
 
-function money(n: number | null, ccy: string | null) {
+function money(n: number | null, ccy: string | null, locale: string) {
   if (n === null) return "—";
-  return `${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}${ccy ? ` ${ccy}` : ""}`;
+  return `${n.toLocaleString(locale, { maximumFractionDigits: 2 })}${ccy ? ` ${ccy}` : ""}`;
 }
 
 function lagDays(r: Row): number | null {
@@ -32,11 +33,12 @@ function lagDays(r: Row): number | null {
 
 function UndoButton({ id }: { id: string }) {
   const qc = useQueryClient();
+  const { t } = useI18n();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!confirming) {
-    return <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setConfirming(true)}>Undo approval</Button>;
+    return <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setConfirming(true)}>{t("holdings.undo")}</Button>;
   }
   return (
     <div className="flex flex-col items-end gap-1">
@@ -56,9 +58,9 @@ function UndoButton({ id }: { id: string }) {
               setBusy(false);
             }
           }}>
-          {busy ? "Undoing…" : "Back to review"}
+          {busy ? t("holdings.undoing") : t("holdings.backToReview")}
         </Button>
-        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setConfirming(false)}>{t("common.cancel")}</Button>
       </div>
       {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
     </div>
@@ -67,32 +69,34 @@ function UndoButton({ id }: { id: string }) {
 
 function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
   const { canWrite } = useAuth();
+  const { t, lang, date } = useI18n();
+  const locale = LANGUAGES[lang].locale;
   const { groups, totals } = groupHoldings(rows);
   return (
     <div className="space-y-4">
       <p className="text-sm">
-        <span className="text-muted-foreground">Total: </span>
-        <span className="font-medium tabular-nums">{formatTotals(totals)}</span>
-        {Object.keys(totals).length > 1 && <span className="text-muted-foreground"> (currencies are not converted)</span>}
+        <span className="text-muted-foreground">{t("holdings.total")} </span>
+        <span className="font-medium tabular-nums">{formatTotals(totals, locale)}</span>
+        {Object.keys(totals).length > 1 && <span className="text-muted-foreground"> {t("holdings.notConverted")}</span>}
       </p>
       {groups.map((g) => (
         <section key={g.key} className="rounded-lg border">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b bg-muted/30 px-4 py-2">
-            <h3 className="text-sm font-semibold">{g.label}</h3>
-            <span className="text-xs text-muted-foreground">{g.description}</span>
-            <span className="ml-auto text-sm tabular-nums">
-              {formatTotals(g.totals)}
-              {g.share !== null && <span className="ml-2 text-muted-foreground">{Math.round(g.share * 100)}%</span>}
+            <h3 className="text-sm font-semibold">{t(`class.${g.key}`)}</h3>
+            <span className="text-xs text-muted-foreground">{t(`classDesc.${g.key}`)}</span>
+            <span className="ms-auto text-sm tabular-nums">
+              {formatTotals(g.totals, locale)}
+              {g.share !== null && <span className="ms-2 text-muted-foreground">{Math.round(g.share * 100)}%</span>}
             </span>
           </div>
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Holding</TableHead>
-                <TableHead>Source</TableHead>
-                <TableHead>As of</TableHead>
-                <TableHead className="text-right">Value</TableHead>
-                {!pending && canWrite && <TableHead><span className="sr-only">Undo</span></TableHead>}
+                <TableHead>{t("holdings.colHolding")}</TableHead>
+                <TableHead>{t("holdings.colSource")}</TableHead>
+                <TableHead>{t("holdings.colAsOf")}</TableHead>
+                <TableHead className="text-end">{t("holdings.colValue")}</TableHead>
+                {!pending && canWrite && <TableHead><span className="sr-only">{t("holdings.undo")}</span></TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -102,25 +106,25 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
                   <TableRow key={r.id} className="align-top">
                     <TableCell className="max-w-72">
                       <div dir="auto">{r.fund_name ?? "—"}</div>
-                      {r.isin && <div className="text-xs text-muted-foreground">{r.isin}</div>}
+                      {r.isin && <div className="text-xs text-muted-foreground" dir="ltr">{r.isin}</div>}
                       {pending && (r.flags?.length ?? 0) > 0 && (
                         <div className="mt-1 flex flex-wrap gap-1">
-                          {r.flags!.map((f) => <Badge key={f} variant="outline" className="text-xs">{flagLabel(f)}</Badge>)}
+                          {r.flags!.map((f) => <Badge key={f} variant="outline" className="text-xs">{flagLabel(f, t)}</Badge>)}
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="text-sm text-muted-foreground">{r.source ? SOURCE_LABELS[r.source] : "—"}</TableCell>
+                    <TableCell className="text-sm text-muted-foreground">{r.source ? t(`source.${r.source}`) : "—"}</TableCell>
                     <TableCell className="whitespace-nowrap">
-                      {r.as_of_date ?? "—"}
-                      {lag !== null && <div className="text-xs text-muted-foreground">{lag} days ago</div>}
+                      {date(r.as_of_date)}
+                      {lag !== null && <div className="text-xs text-muted-foreground">{t("common.daysAgo", { n: lag })}</div>}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-right tabular-nums">
-                      {money(r.nav, r.currency)}
+                    <TableCell className="whitespace-nowrap text-end tabular-nums">
+                      {money(r.nav, r.currency, locale)}
                       {r.unfunded_commitment !== null && (
-                        <div className="text-xs text-muted-foreground">Unfunded {money(r.unfunded_commitment, r.currency)}</div>
+                        <div className="text-xs text-muted-foreground">{t("holdings.unfunded", { amount: money(r.unfunded_commitment, r.currency, locale) })}</div>
                       )}
                     </TableCell>
-                    {!pending && canWrite && <TableCell className="text-right"><UndoButton id={r.id} /></TableCell>}
+                    {!pending && canWrite && <TableCell className="text-end"><UndoButton id={r.id} /></TableCell>}
                   </TableRow>
                 );
               })}
@@ -133,6 +137,7 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
 }
 
 export function ClientHoldings({ clientId }: { clientId: string }) {
+  const { t } = useI18n();
   const approved = useQuery({
     queryKey: ["current_positions", clientId],
     queryFn: async () => {
@@ -170,36 +175,33 @@ export function ClientHoldings({ clientId }: { clientId: string }) {
 
   return (
     <div className="mt-8">
-      <h2 className="text-base font-semibold">Holdings by investment type</h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Approved figures only, each with its own valuation date. When a fund appears in both the bank feed and a fund
-        statement, the statement is used and the bank row is not counted.
-      </p>
+      <h2 className="text-base font-semibold">{t("holdings.title")}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">{t("holdings.desc")}</p>
       <div className="mt-3">
         {approved.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
         ) : approved.error ? (
-          <p role="alert" className="text-sm text-destructive">Couldn't load holdings: {approved.error.message}</p>
+          <p role="alert" className="text-sm text-destructive">{t("common.couldntLoad", { error: approved.error.message })}</p>
         ) : live.length === 0 ? (
           <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-            No approved holdings yet.
+            {t("holdings.none")}
           </div>
         ) : (
           <GroupedTable rows={live} />
         )}
         {hidden > 0 && (
           <p className="mt-2 text-xs text-muted-foreground">
-            {hidden} bank-feed row{hidden === 1 ? " is" : "s are"} not counted because a fund statement covers the same holding.
+            {t("holdings.hidden", { n: hidden })}
           </p>
         )}
       </div>
 
       {waiting.length > 0 && (
         <div className="mt-8">
-          <h2 className="text-base font-semibold">Waiting for approval</h2>
+          <h2 className="text-base font-semibold">{t("holdings.waitingTitle")}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Read from files for this client but not approved yet, so not included above. Check them in the{" "}
-            <Link to="/review" className="underline">Review queue</Link>.
+            {t("holdings.waitingDesc")}{" "}
+            <Link to="/review" className="underline">{t("nav.review")}</Link>
           </p>
           <div className="mt-3">
             <GroupedTable rows={waiting} pending />

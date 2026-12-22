@@ -21,7 +21,7 @@ describe("review rules", () => {
   });
 
   it("blocks approval until client, value, date, currency and type are set", () => {
-    expect(approvalBlockers({ ...base, entity_id: null, asset_class: "unknown" })).toEqual(["Match it to a client", "Set the asset type"]);
+    expect(approvalBlockers({ ...base, entity_id: null, asset_class: "unknown" })).toEqual(["client", "type"]);
     expect(approvalBlockers(base)).toEqual([]);
     expect(isClean(base)).toBe(true);
     expect(isClean({ ...base, flags: ["low_confidence_0.60"] })).toBe(false);

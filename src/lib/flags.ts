@@ -1,20 +1,19 @@
-/** Human-readable labels for holdings_records.flags. */
-export function flagLabel(flag: string): string {
+import type { MessageKey } from "./i18n/en";
+
+type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
+
+const FIXED = [
+  "client_not_linked", "missing_nav", "missing_as_of_date", "missing_currency",
+  "as_of_date_in_future", "classification_unknown", "possible_structured_note",
+] as const;
+
+/** Readable label for a holdings_records flag, in the current language. */
+export function flagLabel(flag: string, t: T): string {
   const stale = flag.match(/^stale_(\d+)d$/);
-  if (stale) return `Old valuation (${stale[1]} days)`;
+  if (stale) return t("flag.stale", { n: stale[1] ?? "" });
   const low = flag.match(/^low_confidence_([\d.]+)$/);
-  if (low) return `Low confidence (${Math.round(Number(low[1]) * 100)}%)`;
+  if (low) return t("flag.lowConfidence", { n: Math.round(Number(low[1]) * 100) });
   const jump = flag.match(/^nav_jump_([+-]?\d+)pct$/);
-  if (jump) return `Value moved ${jump[1]}%`;
-  return (
-    {
-      client_not_linked: "Client not matched",
-      missing_nav: "No value",
-      missing_as_of_date: "No valuation date",
-      missing_currency: "No currency",
-      as_of_date_in_future: "Date in the future",
-      classification_unknown: "Asset type unknown",
-      possible_structured_note: "Bond or structured note?",
-    } as Record<string, string>
-  )[flag] ?? flag.replace(/_/g, " ");
+  if (jump) return t("flag.jump", { n: jump[1] ?? "" });
+  return (FIXED as readonly string[]).includes(flag) ? t(`flag.${flag as (typeof FIXED)[number]}`) : flag.replace(/_/g, " ");
 }

@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { ENTITY_TYPE_LABELS, type EntityType } from "@/lib/entities";
+import { useI18n } from "@/lib/i18n";
 import { normalizeName } from "@/lib/names";
 
 export const Route = createFileRoute("/_app/clients/")({
@@ -26,6 +27,7 @@ export const Route = createFileRoute("/_app/clients/")({
 
 function ClientsPage() {
   const { canWrite } = useAuth();
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
 
@@ -48,33 +50,33 @@ function ClientsPage() {
   }, [clients.data, search]);
 
   return (
-    <PagePlaceholder title="Clients" description="Clients, households and entities, with the names each source uses for them.">
+    <PagePlaceholder title={t("clients.title")} description={t("clients.desc")}>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Input placeholder="Search by name" value={search} onChange={(e) => setSearch(e.target.value)}
-          className="max-w-xs" aria-label="Search clients" />
+        <Input placeholder={t("clients.search")} value={search} onChange={(e) => setSearch(e.target.value)}
+          className="max-w-xs" aria-label={t("clients.search")} />
         {canWrite && (
-          <Button onClick={() => setOpen(true)} className="ml-auto">
-            <Plus className="mr-1 h-4 w-4" aria-hidden /> Add client
+          <Button onClick={() => setOpen(true)} className="ms-auto">
+            <Plus className="me-1 h-4 w-4" aria-hidden /> {t("clients.add")}
           </Button>
         )}
       </div>
 
       {clients.isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : clients.error ? (
-        <p role="alert" className="text-sm text-destructive">Couldn't load clients: {clients.error.message}</p>
+        <p role="alert" className="text-sm text-destructive">{t("common.couldntLoad", { error: clients.error.message })}</p>
       ) : filtered.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          {search ? "No client matches that search." : "No clients yet."}
+          {search ? t("clients.noMatch") : t("clients.none")}
         </div>
       ) : (
         <div className="rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead className="text-right">Known names</TableHead>
+                <TableHead>{t("clients.colName")}</TableHead>
+                <TableHead>{t("clients.colType")}</TableHead>
+                <TableHead className="text-end">{t("clients.colNames")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -85,8 +87,8 @@ function ClientsPage() {
                       {c.display_name}
                     </Link>
                   </TableCell>
-                  <TableCell>{ENTITY_TYPE_LABELS[c.type]}</TableCell>
-                  <TableCell className="text-right tabular-nums">{c.entity_aliases?.[0]?.count ?? 0}</TableCell>
+                  <TableCell>{t(`entity.${c.type}`)}</TableCell>
+                  <TableCell className="text-end tabular-nums">{c.entity_aliases?.[0]?.count ?? 0}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -101,6 +103,7 @@ function ClientsPage() {
 
 function AddClientDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const qc = useQueryClient();
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [type, setType] = useState<EntityType>("person");
 
@@ -141,21 +144,21 @@ function AddClientDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
       <DialogContent>
         <form onSubmit={onSubmit}>
           <DialogHeader>
-            <DialogTitle>Add client</DialogTitle>
-            <DialogDescription>Use the client's full name as it should appear in reports.</DialogDescription>
+            <DialogTitle>{t("clients.addTitle")}</DialogTitle>
+            <DialogDescription>{t("clients.addHint")}</DialogDescription>
           </DialogHeader>
           <div className="my-4 space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="client-name">Name</Label>
+              <Label htmlFor="client-name">{t("clients.name")}</Label>
               <Input id="client-name" required dir="auto" value={name} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="client-type">Type</Label>
+              <Label htmlFor="client-type">{t("clients.type")}</Label>
               <Select value={type} onValueChange={(v) => setType(v as EntityType)}>
                 <SelectTrigger id="client-type"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {(Object.keys(ENTITY_TYPE_LABELS) as EntityType[]).map((t) => (
-                    <SelectItem key={t} value={t}>{ENTITY_TYPE_LABELS[t]}</SelectItem>
+                  {(Object.keys(ENTITY_TYPE_LABELS) as EntityType[]).map((et) => (
+                    <SelectItem key={et} value={et}>{t(`entity.${et}`)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -163,9 +166,9 @@ function AddClientDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
             {create.error && <p role="alert" className="text-sm text-destructive">{create.error.message}</p>}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
             <Button type="submit" disabled={create.isPending || !name.trim()}>
-              {create.isPending ? "Saving…" : "Add client"}
+              {create.isPending ? t("common.saving") : t("clients.add")}
             </Button>
           </DialogFooter>
         </form>

@@ -156,7 +156,7 @@ export async function setAssetClass(r: QueueRecord, cls: AssetClass) {
 
 export async function approve(r: QueueRecord) {
   const blockers = approvalBlockers({ ...r, source: r.source });
-  if (blockers.length) throw new Error(`Can't approve yet: ${blockers.join(", ")}`);
+  if (blockers.length) throw new Error(`Can't approve yet, missing: ${blockers.join(", ")}`);
   const { data: auth } = await supabase.auth.getUser();
   fail((await supabase.from("holdings_records").update({
     status: "approved", approved_by: auth.user?.id ?? null, approved_at: new Date().toISOString(),
@@ -225,9 +225,15 @@ export type CorrectionRow = {
  * - asset type: the Asset Master lock for that ISIN is released.
  * Holdings that were already approved are not changed; use "Undo approval" for those.
  */
-export async function revokeCorrection(c: CorrectionRow): Promise<string> {
+export type RevokeEffect =
+  | { kind: "notApplied" } | { kind: "suggestAgain" } | { kind: "unlinked"; waiting: number } | { kind: "lockReleased" };
+
+/** Thrown when someone tries to unlink a client's own (canonical) name. */
+export class CanonicalNameError extends Error {}
+
+export async function revokeCorrection(c: CorrectionRow): Promise<RevokeEffect> {
   if (c.status !== "active") throw new Error("Only fixes that are in use can be revoked");
-  let effect = "It will no longer be applied to new files.";
+  let effect: RevokeEffect = { kind: "notApplied" };
 
   if (c.stage === "entity_match") {
     const notMatch = c.scope_key.match(/^(.*)\|not:(.+)$/);
@@ -237,14 +243,14 @@ export async function revokeCorrection(c: CorrectionRow): Promise<string> {
       if (key === undefined || entityId === undefined) throw new Error("Unrecognised correction");
       fail((await supabase.from("entity_aliases").update({ status: "revoked" })
         .eq("alias_key", key).eq("entity_id", entityId).eq("status", "rejected")).error);
-      effect = "That client can be suggested for this name again.";
+      effect = { kind: "suggestAgain" };
     } else if (c.corrected_value) {
       const entityId = c.corrected_value;
       const key = c.scope_key;
       const { data: alias, error } = await supabase.from("entity_aliases")
         .select("id, source").eq("alias_key", key).eq("entity_id", entityId).maybeSingle();
       fail(error);
-      if (alias?.source === "canonical") throw new Error("This is the client's own name and can't be unlinked");
+      if (alias?.source === "canonical") throw new CanonicalNameError("This is the client's own name and can't be unlinked");
       if (alias) fail((await supabase.from("entity_aliases").update({ status: "revoked" }).eq("id", alias.id)).error);
       const { data: waiting, error: wErr } = await supabase.from("holdings_records").select(RECORD_COLUMNS)
         .eq("entity_id", entityId).in("status", ["pending_ops_review", "flagged"]);
@@ -256,11 +262,11 @@ export async function revokeCorrection(c: CorrectionRow): Promise<string> {
           unlinked++;
         }
       }
-      effect = `Future files with this name will need matching again.${unlinked ? ` ${unlinked} waiting holding${unlinked === 1 ? " was" : "s were"} unlinked.` : ""}`;
+      effect = { kind: "unlinked", waiting: unlinked };
     }
   } else if (c.stage === "classification") {
     fail((await supabase.from("asset_master").update({ locked: false }).eq("isin", c.scope_key)).error);
-    effect = "The asset type for this ISIN is no longer locked.";
+    effect = { kind: "lockReleased" };
   }
 
   fail((await supabase.from("corrections").update({ status: "revoked" }).eq("id", c.id)).error);
