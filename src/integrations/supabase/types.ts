@@ -475,7 +475,9 @@ export type Database = {
     Views: {
       current_positions: {
         Row: {
+          admin_id: string | null
           as_of_date: string | null
+          bank_snapshot_date: string | null
           contributions_cumulative: number | null
           currency: string | null
           distributions_cumulative: number | null
@@ -489,6 +491,7 @@ export type Database = {
           isin: string | null
           lag_days: number | null
           nav: number | null
+          not_in_latest_bank_file: boolean | null
           source: Database["public"]["Enums"]["source_kind"] | null
           suppressed: boolean | null
           unfunded_commitment: number | null
