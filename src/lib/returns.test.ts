@@ -49,3 +49,33 @@ describe("valueChange and previousValuations", () => {
     expect(valueChange({ nav: 110, currency: "EUR" }, { nav: 100, currency: "USD", as_of_date: null })).toBeNull();
   });
 });
+
+describe("valueChange with money added or paid out", () => {
+  const before = { nav: 1_000_000, currency: "USD", as_of_date: "2026-09-30", contributions_cumulative: 1_000_000, distributions_cumulative: 0 };
+
+  it("a top-up is not counted as growth", () => {
+    const c = valueChange({ nav: 1_260_000, currency: "USD", contributions_cumulative: 1_200_000, distributions_cumulative: 0 }, before)!;
+    expect(c.netFlow).toBe(200_000);
+    expect(c.change).toBe(60_000);
+    expect(c.pct).toBeCloseTo(0.05); // 60k on 1.2M
+  });
+
+  it("a pure top-up with no market move shows zero", () => {
+    const c = valueChange({ nav: 1_200_000, currency: "USD", contributions_cumulative: 1_200_000, distributions_cumulative: 0 }, before)!;
+    expect(c.change).toBe(0);
+    expect(c.pct).toBe(0);
+  });
+
+  it("money paid out is added back, so a distribution is not a loss", () => {
+    const c = valueChange({ nav: 900_000, currency: "USD", contributions_cumulative: 1_000_000, distributions_cumulative: 150_000 }, before)!;
+    expect(c.netFlow).toBe(-150_000);
+    expect(c.change).toBe(50_000);
+    expect(c.pct).toBeCloseTo(0.05);
+  });
+
+  it("without the amount invested on both dates, it stays the plain change", () => {
+    const c = valueChange({ nav: 1_200_000, currency: "USD", contributions_cumulative: null }, before)!;
+    expect(c.netFlow).toBeNull();
+    expect(c.change).toBe(200_000);
+  });
+});

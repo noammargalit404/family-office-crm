@@ -238,12 +238,15 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
         r.currency = ccyFix.corrected_value;
         appliedFixes.push(`currency fixed from memory (${ccyFix.original_value ?? "empty"} → ${ccyFix.corrected_value ?? "empty"})`);
       }
+      let carriedInvested = false;
       for (const field of ["contributions_cumulative", "distributions_cumulative"] as const) {
         const fix = fixes.get(valueScope({ source: file.source, fund_name: r.fund_name }, field));
         const asRead = r[field];
         // Same rule as the value: only when the file says exactly what was corrected before (empty counts).
         if (fix && (fix.original_value === null ? asRead === null : asRead !== null && Number(fix.original_value) === asRead)) {
           r[field] = fix.corrected_value === null ? null : Number(fix.corrected_value);
+          // The file says nothing, so money may have been added or taken out since: ask ops to confirm.
+          if (asRead === null && fix.corrected_value !== null) carriedInvested = true;
           const label = field === "contributions_cumulative" ? "amount invested" : "amount paid back";
           appliedFixes.push(`${label} fixed from memory (${fix.original_value ?? "empty"} → ${fix.corrected_value ?? "empty"})`);
         }
@@ -266,6 +269,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
         if (lag > staleAfterDays(file.source)) flags.push(`stale_${lag}d`);
         if (lag < -1) flags.push("as_of_date_in_future");
       }
+      if (carriedInvested) flags.push("invested_carried_forward");
       if (cls === "unknown") flags.push("classification_unknown");
       else if (cls === "bond" && r.fund_name && STRUCTURED_NOTE_WORDS.test(r.fund_name)) flags.push("possible_structured_note");
       if (r.confidence < 0.8) flags.push(`low_confidence_${r.confidence.toFixed(2)}`);
