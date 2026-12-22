@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { AllocationCard } from "@/components/allocation-chart";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -9,6 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import type { AssetClass } from "@/lib/extraction";
 import type { SourceKind } from "@/lib/files";
+import { allocate } from "@/lib/allocation";
 import { flagLabel } from "@/lib/flags";
 import { formatTotals, groupHoldings, type HoldingLike } from "@/lib/holdings";
 import { LANGUAGES, useI18n } from "@/lib/i18n";
@@ -173,8 +175,13 @@ export function ClientHoldings({ clientId }: { clientId: string }) {
   const hidden = (approved.data ?? []).filter((p) => p.suppressed).length;
   const waiting: Row[] = (pending.data ?? []).map((p) => ({ ...p, asset_class: p.asset_class }));
 
+  const allocations = allocate(live);
+
   return (
     <div className="mt-8">
+      {!approved.isLoading && !approved.error && live.length > 0 && (
+        <div className="mb-8"><AllocationCard allocations={allocations} /></div>
+      )}
       <h2 className="text-base font-semibold">{t("holdings.title")}</h2>
       <p className="mt-1 text-sm text-muted-foreground">{t("holdings.desc")}</p>
       <div className="mt-3">

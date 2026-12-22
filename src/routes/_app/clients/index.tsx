@@ -3,6 +3,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 
+import { AllocationBar } from "@/components/allocation-chart";
 import { PagePlaceholder } from "@/components/page-placeholder";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,9 +16,11 @@ import {
 } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
+import { allocateByClient } from "@/lib/allocation";
 import { useAuth } from "@/lib/auth";
+import type { AssetClass } from "@/lib/extraction";
 import { ENTITY_TYPE_LABELS, type EntityType } from "@/lib/entities";
-import { useI18n } from "@/lib/i18n";
+import { LANGUAGES, useI18n } from "@/lib/i18n";
 import { normalizeName } from "@/lib/names";
 
 export const Route = createFileRoute("/_app/clients/")({
@@ -27,7 +30,8 @@ export const Route = createFileRoute("/_app/clients/")({
 
 function ClientsPage() {
   const { canWrite } = useAuth();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const locale = LANGUAGES[lang].locale;
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
 
@@ -42,6 +46,22 @@ function ClientsPage() {
       return data;
     },
   });
+
+  // Approved holdings for every client, for the allocation column (bank rows covered by a statement are skipped).
+  const positions = useQuery({
+    queryKey: ["current_positions", "all", "allocation"],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("current_positions")
+        .select("entity_id, nav, currency, effective_class, suppressed");
+      if (error) throw error;
+      return data;
+    },
+  });
+  const allocations = useMemo(() => allocateByClient((positions.data ?? [])
+    .filter((p) => !p.suppressed)
+    .map((p) => ({ entity_id: p.entity_id, nav: p.nav, currency: p.currency, asset_class: (p.effective_class ?? "unknown") as AssetClass }))),
+  [positions.data]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -76,6 +96,8 @@ function ClientsPage() {
               <TableRow>
                 <TableHead>{t("clients.colName")}</TableHead>
                 <TableHead>{t("clients.colType")}</TableHead>
+                <TableHead className="text-end">{t("clients.colTotal")}</TableHead>
+                <TableHead className="w-56">{t("clients.colAllocation")}</TableHead>
                 <TableHead className="text-end">{t("clients.colNames")}</TableHead>
               </TableRow>
             </TableHeader>
@@ -88,6 +110,19 @@ function ClientsPage() {
                     </Link>
                   </TableCell>
                   <TableCell>{t(`entity.${c.type}`)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-end tabular-nums">
+                    {(allocations.get(c.id) ?? []).map((a) => (
+                      <div key={a.currency}>{`\u2066${a.total.toLocaleString(locale, { maximumFractionDigits: 0 })} ${a.currency === "?" ? t("alloc.noCurrency") : a.currency}\u2069`}</div>
+                    ))}
+                    {!allocations.get(c.id) && <span className="text-muted-foreground">—</span>}
+                  </TableCell>
+                  <TableCell>
+                    {(allocations.get(c.id) ?? []).slice(0, 1).map((a) => (
+                      <Link key={a.currency} to="/clients/$clientId" params={{ clientId: c.id }} className="block py-1">
+                        <AllocationBar allocation={a} className="h-2.5" />
+                      </Link>
+                    ))}
+                  </TableCell>
                   <TableCell className="text-end tabular-nums">{c.entity_aliases?.[0]?.count ?? 0}</TableCell>
                 </TableRow>
               ))}
