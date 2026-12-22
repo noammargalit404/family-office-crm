@@ -139,6 +139,15 @@ export const en = {
   "fileStatus.failed": "Couldn't read",
 
   // clients
+  "alloc.title": "Allocation",
+  "alloc.desc": "How the client's approved holdings are divided between investment types.",
+  "alloc.perCurrency": "In {ccy}",
+  "alloc.holdings": "{n} holdings",
+  "alloc.none": "No approved holdings yet.",
+  "alloc.noCurrency": "No currency",
+  "alloc.notConverted": "Each currency is shown separately; amounts are not converted.",
+  "clients.colAllocation": "Allocation",
+  "clients.colTotal": "Total value",
   "clients.title": "Clients",
   "clients.desc": "Clients, households and entities, with the names each source uses for them.",
   "clients.search": "Search by name",

@@ -140,6 +140,15 @@ export const he: Record<MessageKey, string> = {
   "fileStatus.failed": "לא ניתן לקרוא",
 
   // clients
+  "alloc.title": "הקצאת נכסים",
+  "alloc.desc": "איך ההחזקות המאושרות של הלקוח מחולקות בין סוגי ההשקעות.",
+  "alloc.perCurrency": "ב-{ccy}",
+  "alloc.holdings": "{n} החזקות",
+  "alloc.none": "עדיין אין החזקות מאושרות.",
+  "alloc.noCurrency": "ללא מטבע",
+  "alloc.notConverted": "כל מטבע מוצג בנפרד; הסכומים לא מומרים.",
+  "clients.colAllocation": "הקצאת נכסים",
+  "clients.colTotal": "שווי כולל",
   "clients.title": "לקוחות",
   "clients.desc": "לקוחות, משפחות וישויות, עם השמות שבהם כל מקור מתייחס אליהם.",
   "clients.search": "חיפוש לפי שם",
