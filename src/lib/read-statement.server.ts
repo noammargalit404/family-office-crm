@@ -52,6 +52,9 @@ Rules:
 - nav is the current valuation of the holding for that investor, not a fund total or a per-unit price.
 - asset_class: bond, structured_note (barrier/autocallable/linked/yield notes), fund_open, fund_closed
   (private equity, venture, real estate, private credit), cash, or unknown.
+- contributions_cumulative is the total amount the investor has put in: paid-in capital for funds, or the
+  purchase cost / cost basis for securities and notes. distributions_cumulative is the total paid back to date
+  (distributions, coupons, dividends). Only fill them when the document states them.
 - Skip subtotal and total rows.
 - confidence: lower it when a value was hard to read or ambiguous.`;
 

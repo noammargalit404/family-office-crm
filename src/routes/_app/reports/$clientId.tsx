@@ -235,6 +235,18 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
       gainWord: r(e.gain >= 0 ? "rep.gainWord.gain" : "rep.gainWord.loss"), gain: money(Math.abs(e.gain), ccy), roic: pct(e.roic, true),
     }));
   }
+  const ranked = [...earned].sort((a, b) => b.ret.roic - a.ret.roic);
+  // Cash has no "amount invested", so it is not listed as missing.
+  const missing = allItems.filter((p) => p.asset_class !== "cash" && fundReturn(p) === null);
+  if (ranked.length >= 2) {
+    const best = ranked[0]!;
+    const worst = ranked.at(-1)!;
+    summary.push(r("rep.summary.bestWorst", {
+      best: best.p.fund_name ?? "—", bestPct: pct(best.ret.roic, true),
+      worst: worst.p.fund_name ?? "—", worstPct: pct(worst.ret.roic, true),
+    }));
+  }
+  const maxAbsRoic = Math.max(0.0001, ...ranked.map((x) => Math.abs(x.ret.roic)));
   if (dates.length && dates[0] !== dates.at(-1)) summary.push(r("rep.summary.dates", { from: date(dates[0]!), to: date(dates.at(-1)!) }));
 
   const H2 = ({ children }: { children: ReactNode }) => <h2 className="text-base font-semibold text-neutral-900">{children}</h2>;
@@ -324,7 +336,8 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
             const fundCols = opt.fundDetails && s.key === "alternatives" &&
               s.items.some((p) => p.contributions_cumulative !== null || p.distributions_cumulative !== null || p.unfunded_commitment !== null);
             const showChange = opt.changes && s.items.some((p) => previous.has(p.id));
-            const cols = 2 + (fundCols ? 3 : 0) + (showChange ? 1 : 0);
+            const showRoic = opt.earnings && s.items.some((p) => fundReturn(p) !== null);
+            const cols = 2 + (fundCols ? 3 : 0) + (showChange ? 1 : 0) + (showRoic ? 1 : 0);
             return (
               <section key={s.key} className="mt-8">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-neutral-300 pb-1">
@@ -346,6 +359,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                       {fundCols && <th className={`${th} text-end`}>{r("rep.colDistributed")}</th>}
                       {fundCols && <th className={`${th} text-end`}>{r("rep.colUnfunded")}</th>}
                       {showChange && <th className={`${th} text-end`}>{r("rep.colChange")}</th>}
+                      {showRoic && <th className={`${th} text-end`}>{r("rep.colRoic")}</th>}
                       <th className={`${th} text-end`}>{r("rep.colValue")}</th>
                     </tr>
                   </thead>
@@ -359,6 +373,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                       )}
                       {g.items.map((p) => {
                         const ch = valueChange(p, previous.get(p.id) ?? null);
+                        const ret = showRoic ? fundReturn(p) : null;
                         return (
                           <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
                             <td className={`py-2 pe-2 ${s.groups.length > 1 ? "ps-3" : ""}`}>
@@ -387,6 +402,11 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                                 ) : "—"}
                               </td>
                             )}
+                            {showRoic && (
+                              <td className={`${num} ${ret ? (ret.gain < 0 ? "text-red-700" : "text-emerald-700") : ""}`}>
+                                {ret ? pct(ret.roic, true) : "—"}
+                              </td>
+                            )}
                             <td className={num}>{money(p.nav, p.currency)}</td>
                           </tr>
                         );
@@ -410,6 +430,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                 <table className="mt-3 w-full border-collapse">
                   <thead>
                     <tr className="border-b border-neutral-300 text-xs text-neutral-500">
+                      <th className={`${th} w-6 text-start`}>{r("rep.colRank")}</th>
                       <th className={`${th} text-start`}>{r("rep.colHolding")}</th>
                       <th className={`${th} text-end`}>{r("rep.colPaidIn")}</th>
                       <th className={`${th} text-end`}>{r("rep.colTotalValue")}</th>
@@ -419,9 +440,20 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                     </tr>
                   </thead>
                   <tbody>
-                    {earned.sort((a, b) => b.ret.paidIn - a.ret.paidIn).map(({ p, ret }) => (
-                      <tr key={p.id} className="border-b border-neutral-200 align-top">
-                        <td className="py-2 pe-2" dir="auto">{p.fund_name ?? "—"}</td>
+                    {ranked.map(({ p, ret }, i) => (
+                      <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
+                        <td className="py-2 pe-2 tabular-nums text-neutral-500">{i + 1}</td>
+                        <td className="py-2 pe-2">
+                          <div dir="auto">{p.fund_name ?? "—"}</div>
+                          <div className="text-xs text-neutral-500">{r(`class.${p.asset_class}`)}</div>
+                          {/* bar: length = size of the return, green above zero, red below */}
+                          <div className="mt-1 h-1.5 w-full max-w-40 rounded bg-neutral-100" aria-hidden>
+                            <div className="h-1.5 rounded" style={{
+                              width: `${Math.max(3, Math.round((Math.abs(ret.roic) / maxAbsRoic) * 100))}%`,
+                              backgroundColor: ret.gain < 0 ? "#b91c1c" : "#047857",
+                            }} />
+                          </div>
+                        </td>
                         <td className={num}>{money(ret.paidIn, p.currency)}</td>
                         <td className={num}>
                           {money(ret.totalValue, p.currency)}
@@ -434,7 +466,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                     ))}
                     {Object.entries(earnedTotals).map(([ccy, e]) => (
                       <tr key={ccy} className="border-t-2 border-neutral-800 font-semibold">
-                        <td className="py-2">{r("rep.earningsTotal", { ccy })}</td>
+                        <td className="py-2" colSpan={2}>{r("rep.earningsTotal", { ccy })}</td>
                         <td className={num}>{money(e.paidIn, ccy)}</td>
                         <td className={num}>{money(e.value + e.distributed, ccy)}</td>
                         <td className={`${num} ${e.gain < 0 ? "text-red-700" : "text-emerald-700"}`}>{money(e.gain, ccy)}</td>
@@ -445,11 +477,16 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                   </tbody>
                 </table>
               )}
+              {earned.length > 0 && missing.length > 0 && (
+                <p className="mt-2 text-xs text-neutral-500">
+                  {r("rep.missingInvested", { n: missing.length, names: missing.map((p) => p.fund_name ?? "—").join(", ") })}
+                </p>
+              )}
               {earned.length > 0 && (
                 <div className="mt-4 rounded-md border border-neutral-200 bg-neutral-50 p-4">
                   <div className="text-sm font-semibold text-neutral-900">{r("rep.howToRead")}</div>
                   <ul className="mt-2 list-disc space-y-1 ps-5 text-[12.5px] text-neutral-700">
-                    {(["rep.howToRead.1", "rep.howToRead.2", "rep.howToRead.3", "rep.howToRead.4", "rep.howToRead.5"] as const)
+                    {(["rep.howToRead.1", "rep.howToRead.2", "rep.howToRead.3", "rep.howToRead.4", "rep.howToRead.5", "rep.howToRead.6"] as const)
                       .map((k) => <li key={k}>{r(k)}</li>)}
                   </ul>
                 </div>

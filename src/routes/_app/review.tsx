@@ -45,6 +45,7 @@ function ReviewPage() {
         .from("holdings_records")
         .select(
           "id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, unfunded_commitment, " +
+            "contributions_cumulative, distributions_cumulative, " +
             "asset_class, extracted_asset_class, confidence, flags, notes, source_snippet, status, created_at, " +
             "entities(display_name), raw_files(filename)",
         )
@@ -64,6 +65,7 @@ function ReviewPage() {
         .from("holdings_records")
         .select(
           "id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, unfunded_commitment, " +
+            "contributions_cumulative, distributions_cumulative, " +
             "asset_class, extracted_asset_class, confidence, flags, notes, source_snippet, status, created_at, approved_at, " +
             "entities(display_name), raw_files(filename)",
         )

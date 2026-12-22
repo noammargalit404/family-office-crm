@@ -24,6 +24,8 @@ export type QueueRecord = {
   as_of_date: string | null;
   nav: number | null;
   extracted_nav: number | null;
+  contributions_cumulative: number | null;
+  distributions_cumulative: number | null;
   asset_class: AssetClass;
   extracted_asset_class: AssetClass | null;
   flags: string[];
@@ -80,7 +82,7 @@ export async function linkClient(r: QueueRecord, entityId: string) {
 
   // Every unapproved holding with the same name is linked too.
   const { data: same, error } = await supabase.from("holdings_records")
-    .select("id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, asset_class, extracted_asset_class, flags, notes, status")
+    .select("id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status")
     .is("entity_id", null).in("status", ["pending_ops_review", "flagged"]).not("investor_name", "is", null);
   fail(error);
   for (const s of (same ?? []) as QueueRecord[]) {
@@ -122,6 +124,22 @@ export async function setValue(r: QueueRecord, nav: number | null) {
   await saveRecord(r, { nav }, `value changed by ops (${r.nav ?? "empty"} → ${nav ?? "empty"})`);
 }
 
+/** Amount invested: paid-in capital for funds, purchase cost for securities and notes. Used for return on capital. */
+export async function setInvested(r: QueueRecord, amount: number | null) {
+  if (amount !== null && amount < 0) throw new Error("The amount invested can't be negative");
+  if (amount === r.contributions_cumulative) return;
+  await recordCorrection("extraction", valueScope(r, "contributions_cumulative"), r.contributions_cumulative, amount, `amount invested fixed on "${r.fund_name ?? ""}"`);
+  await saveRecord(r, { contributions_cumulative: amount }, `amount invested changed by ops (${r.contributions_cumulative ?? "empty"} → ${amount ?? "empty"})`);
+}
+
+/** Total paid back so far: distributions, coupons, dividends. */
+export async function setPaidBack(r: QueueRecord, amount: number | null) {
+  if (amount !== null && amount < 0) throw new Error("The amount paid back can't be negative");
+  if (amount === r.distributions_cumulative) return;
+  await recordCorrection("extraction", valueScope(r, "distributions_cumulative"), r.distributions_cumulative, amount, `amount paid back fixed on "${r.fund_name ?? ""}"`);
+  await saveRecord(r, { distributions_cumulative: amount }, `amount paid back changed by ops (${r.distributions_cumulative ?? "empty"} → ${amount ?? "empty"})`);
+}
+
 export async function setDate(r: QueueRecord, date: string | null) {
   if (date === r.as_of_date) return;
   await recordCorrection("extraction", valueScope(r, "as_of_date"), r.as_of_date, date, `date fixed on "${r.fund_name ?? ""}"`);
@@ -143,7 +161,7 @@ export async function setAssetClass(r: QueueRecord, cls: AssetClass) {
     fail((await supabase.from("asset_master").upsert({ isin: r.isin, name: r.fund_name, asset_class: cls, locked: true })).error);
     await recordCorrection("classification", r.isin, r.extracted_asset_class ?? r.asset_class, cls, `type locked for "${r.fund_name ?? r.isin}"`);
     const { data, error } = await supabase.from("holdings_records")
-      .select("id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, asset_class, extracted_asset_class, flags, notes, status")
+      .select("id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status")
       .eq("isin", r.isin).in("status", ["pending_ops_review", "flagged"]);
     fail(error);
     for (const s of (data ?? []) as QueueRecord[]) await saveRecord(s, { asset_class: cls }, `type set to ${cls} by ops`);
@@ -178,7 +196,7 @@ export async function toggleFlagged(r: QueueRecord) {
 // ---------------- undo ----------------
 
 const RECORD_COLUMNS =
-  "id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, asset_class, extracted_asset_class, flags, notes, status";
+  "id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status";
 
 const stamp = () => new Date().toISOString().slice(0, 16).replace("T", " ");
 

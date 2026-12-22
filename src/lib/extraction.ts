@@ -152,9 +152,14 @@ const ALIASES: Record<string, string[]> = {
     "capital account", "ending capital", "net asset value", "שווי", "שווי שוק", "שווי נקי", "שווי אחזקה", "יתרה"],
   contributions_period: ["contributions period", "contributions", "capital called", "contributions this period", "capital calls"],
   contributions_cumulative: ["contributions cumulative", "cumulative contributions", "paid in capital", "paid in",
-    "total contributions", "contributions to date", "called to date"],
+    "total contributions", "contributions to date", "called to date",
+    // securities and notes: what was paid for the holding
+    "cost", "cost basis", "total cost", "book cost", "book value", "purchase cost", "purchase value", "amount invested",
+    "invested", "invested amount", "investment amount", "עלות", "עלות מתואמת", "עלות רכישה", "שווי עלות", "סכום השקעה",
+    "סכום מושקע", "סכום ההשקעה"],
   distributions_period: ["distributions period", "distributions", "distributions this period"],
-  distributions_cumulative: ["distributions cumulative", "cumulative distributions", "total distributions", "distributions to date"],
+  distributions_cumulative: ["distributions cumulative", "cumulative distributions", "total distributions", "distributions to date",
+    "income received", "total income", "coupons received", "dividends received", "הכנסות שהתקבלו", "קופונים שהתקבלו"],
   unfunded_commitment: ["unfunded commitment", "unfunded", "remaining commitment", "uncalled commitment", "uncalled capital"],
   asset_class: ["asset class", "type", "instrument type", "security type", "asset type", "סוג נכס", "סוג", "סוג נייר"],
 };
