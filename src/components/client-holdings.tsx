@@ -13,7 +13,7 @@ import type { SourceKind } from "@/lib/files";
 import { allocate } from "@/lib/allocation";
 import { flagLabel } from "@/lib/flags";
 import { formatTotals, groupHoldings, type HoldingLike } from "@/lib/holdings";
-import { LANGUAGES, useI18n } from "@/lib/i18n";
+import { LANGUAGES, ltr, useI18n } from "@/lib/i18n";
 import { undoApproval } from "@/lib/review-actions";
 
 type Row = HoldingLike & {
@@ -25,7 +25,7 @@ type Row = HoldingLike & {
 
 function money(n: number | null, ccy: string | null, locale: string) {
   if (n === null) return "—";
-  return `${n.toLocaleString(locale, { maximumFractionDigits: 2 })}${ccy ? ` ${ccy}` : ""}`;
+  return ltr(`${n.toLocaleString(locale, { maximumFractionDigits: 2 })}${ccy ? ` ${ccy}` : ""}`);
 }
 
 function lagDays(r: Row): number | null {
@@ -78,7 +78,7 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
     <div className="space-y-4">
       <p className="text-sm">
         <span className="text-muted-foreground">{t("holdings.total")} </span>
-        <span className="font-medium tabular-nums">{formatTotals(totals, locale)}</span>
+        <span className="font-medium tabular-nums">{ltr(formatTotals(totals, locale))}</span>
         {Object.keys(totals).length > 1 && <span className="text-muted-foreground"> {t("holdings.notConverted")}</span>}
       </p>
       {groups.map((g) => (
@@ -87,7 +87,7 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
             <h3 className="text-sm font-semibold">{t(`class.${g.key}`)}</h3>
             <span className="text-xs text-muted-foreground">{t(`classDesc.${g.key}`)}</span>
             <span className="ms-auto text-sm tabular-nums">
-              {formatTotals(g.totals, locale)}
+              {ltr(formatTotals(g.totals, locale))}
               {g.share !== null && <span className="ms-2 text-muted-foreground">{Math.round(g.share * 100)}%</span>}
             </span>
           </div>
@@ -118,7 +118,7 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
                     <TableCell className="text-sm text-muted-foreground">{r.source ? t(`source.${r.source}`) : "—"}</TableCell>
                     <TableCell className="whitespace-nowrap">
                       {date(r.as_of_date)}
-                      {lag !== null && <div className="text-xs text-muted-foreground">{t("common.daysAgo", { n: lag })}</div>}
+                      {lag !== null && lag >= 0 && <div className="text-xs text-muted-foreground">{t("common.daysAgo", { n: lag })}</div>}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-end tabular-nums">
                       {money(r.nav, r.currency, locale)}

@@ -13,6 +13,11 @@ export const LANGUAGES: Record<Lang, { label: string; dir: Dir; locale: string; 
 export const DEFAULT_LANG: Lang = "he";
 export const STORAGE_KEY = "fo_lang";
 
+/** Keeps a number with its sign and currency code in one fixed left-to-right order inside Hebrew text. */
+export function ltr(text: string): string {
+  return `\u2066${text}\u2069`;
+}
+
 export type Vars = Record<string, string | number>;
 
 export function translate(lang: Lang, key: MessageKey, vars?: Vars): string {
