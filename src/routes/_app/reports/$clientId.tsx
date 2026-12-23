@@ -16,6 +16,7 @@ import {
   LANGUAGES, formatDate, formatDateTime, formatLongDate, translate, useI18n, type Lang, type Vars,
 } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n/en";
+import { linkMap } from "@/lib/holding-links";
 import { isCounted, isMissingFromBankFile } from "@/lib/positions";
 import { SECTIONS, buildReport, type ReportPosition, type SectionKey } from "@/lib/report";
 import { fundReturn, previousValuations, sumReturns, valueChange, type FundReturn } from "@/lib/returns";
@@ -74,6 +75,16 @@ function ReportCrafter() {
     },
   });
 
+  const links = useQuery({
+    queryKey: ["corrections", "dedup-active"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("corrections")
+        .select("scope_key, corrected_value").eq("stage", "dedup").eq("status", "active");
+      if (error) throw error;
+      return data;
+    },
+  });
+
   const [reportLang, setReportLang] = useState<Lang>(uiLang);
   const [title, setTitle] = useState<string | null>(null); // null = default title in the report language
   const [reportDate, setReportDate] = useState(todayIso());
@@ -96,7 +107,7 @@ function ReportCrafter() {
   const sold = (positions.data ?? []).filter((p) => isMissingFromBankFile(p)).length;
   const anyIsin = rows.some((p) => !!p.isin);
   const report = useMemo(() => buildReport(rows, opt.include), [rows, opt.include]);
-  const previous = useMemo(() => previousValuations(rows, history.data ?? []), [rows, history.data]);
+  const previous = useMemo(() => previousValuations(rows, history.data ?? [], linkMap(links.data ?? [])), [rows, history.data, links.data]);
 
   if (client.isLoading || positions.isLoading) return <div className="p-8 text-sm text-muted-foreground">{t("common.loading")}</div>;
   if (client.error || positions.error) {
