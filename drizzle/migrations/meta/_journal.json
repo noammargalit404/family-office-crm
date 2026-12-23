@@ -43,6 +43,13 @@
       "when": 1798061038949,
       "tag": "0005_add_statement_values_to_current_positions",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798063364765,
+      "tag": "0006_add_full_snapshot_holdings_tracking",
+      "breakpoints": true
     }
   ]
 }

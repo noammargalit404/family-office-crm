@@ -368,6 +368,7 @@ export type Database = {
         Row: {
           email_message_id: string | null
           filename: string
+          full_snapshot: boolean
           id: string
           note: string | null
           received_at: string
@@ -381,6 +382,7 @@ export type Database = {
         Insert: {
           email_message_id?: string | null
           filename: string
+          full_snapshot?: boolean
           id?: string
           note?: string | null
           received_at?: string
@@ -393,6 +395,7 @@ export type Database = {
         Update: {
           email_message_id?: string | null
           filename?: string
+          full_snapshot?: boolean
           id?: string
           note?: string | null
           received_at?: string
