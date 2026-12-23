@@ -477,6 +477,7 @@ export type Database = {
         Row: {
           admin_id: string | null
           as_of_date: string | null
+          asset_key: string | null
           bank_snapshot_date: string | null
           contributions_cumulative: number | null
           currency: string | null

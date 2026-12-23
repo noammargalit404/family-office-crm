@@ -29,6 +29,13 @@
       "when": 1797977166077,
       "tag": "0003_replace_current_positions_bank_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798058489829,
+      "tag": "0004_add_dedup_asset_key_to_current_positions",
+      "breakpoints": true
     }
   ]
 }
