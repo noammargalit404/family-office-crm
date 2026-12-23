@@ -288,9 +288,18 @@ function InboxPage() {
                     <TableCell className="whitespace-nowrap">{m.received_at ? dateTime(m.received_at) : "—"}</TableCell>
                     <TableCell className="tabular-nums" dir="ltr">{m.imported_count} / {m.attachment_count}</TableCell>
                     <TableCell>
-                      <Badge variant={m.status === "failed" ? "destructive" : "secondary"} title={m.note ?? ""}>
-                        {EMAIL_STATUS.includes(m.status) ? t(`inbox.email.${m.status}` as MessageKey) : m.status}
-                      </Badge>
+                      {m.status === "imported" && m.attachment_count > 0 && m.imported_count < m.attachment_count
+                        && /already in the inbox/.test(m.note ?? "") ? (
+                        // Same file as one received before: skipped so it isn't counted twice.
+                        <>
+                          <Badge variant="outline" title={m.note ?? ""}>{t("inbox.email.duplicate")}</Badge>
+                          <div className="mt-1 max-w-56 text-xs text-muted-foreground">{t("inbox.email.duplicateHint")}</div>
+                        </>
+                      ) : (
+                        <Badge variant={m.status === "failed" ? "destructive" : "secondary"} title={m.note ?? ""}>
+                          {EMAIL_STATUS.includes(m.status) ? t(`inbox.email.${m.status}` as MessageKey) : m.status}
+                        </Badge>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
