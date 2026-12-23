@@ -272,6 +272,7 @@ export const he: Record<MessageKey, string> = {
   "panel.date": "תאריך שערוך",
   "panel.type": "סוג הנכס",
   "panel.locked": "נעול עבור {isin} בכל הקבצים הבאים",
+  "panel.lockedByName": "נשמר עבור \"{name}\" בכל הקבצים הבאים",
   "panel.lastApproved": "השווי המאושר האחרון: {value}",
   "panel.lastApprovedAsOf": " (נכון ל-{date})",
   "panel.change": ", שינוי של {pct}%",
@@ -322,7 +323,7 @@ export const he: Record<MessageKey, string> = {
   "corr.effect.unlinkedWaiting": "קבצים עתידיים עם השם הזה יצטרכו שיוך מחדש. השיוך של {n} החזקות ממתינות בוטל.",
   "corr.effect.holdingUnlinked": "שני השמות נספרים שוב כהחזקות נפרדות.",
   "corr.effect.holdingSuggestAgain": "אפשר שוב להציע את שני השמות כאותה החזקה.",
-  "corr.effect.lockReleased": "סוג הנכס של ה-ISIN הזה כבר לא נעול.",
+  "corr.effect.lockReleased": "סוג הנכס של ההחזקה הזו כבר לא נשמר.",
   "corr.canonical": "זה השם של הלקוח עצמו, ולא ניתן לבטל את השיוך שלו.",
 
   // settings

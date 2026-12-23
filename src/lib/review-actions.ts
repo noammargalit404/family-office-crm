@@ -185,7 +185,20 @@ export async function setAssetClass(r: QueueRecord, cls: AssetClass) {
     fail(error);
     for (const s of (data ?? []) as QueueRecord[]) await saveRecord(s, { asset_class: cls }, `type set to ${cls} by ops`);
   } else {
-    await saveRecord(r, { asset_class: cls }, `type set to ${cls} by ops`);
+    // No ISIN (e.g. Israeli statements that print only the TASE number): remember the type by name.
+    const key = rawHoldingKey(r);
+    if (key) {
+      await recordCorrection("classification", key, r.extracted_asset_class ?? r.asset_class, cls, `type remembered for "${r.fund_name ?? key}"`);
+      const { data, error } = await supabase.from("holdings_records")
+        .select("id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status")
+        .is("isin", null).ilike("fund_name", r.fund_name ?? "").in("status", ["pending_ops_review", "flagged"]);
+      fail(error);
+      const same = ((data ?? []) as QueueRecord[]).filter((s) => rawHoldingKey(s) === key);
+      if (!same.some((s) => s.id === r.id)) same.push(r);
+      for (const s of same) await saveRecord(s, { asset_class: cls }, `type set to ${cls} by ops`);
+    } else {
+      await saveRecord(r, { asset_class: cls }, `type set to ${cls} by ops`);
+    }
   }
 }
 
@@ -305,7 +318,10 @@ export async function revokeCorrection(c: CorrectionRow): Promise<RevokeEffect> 
   } else if (c.stage === "dedup") {
     effect = { kind: c.scope_key.startsWith("holding-different:") ? "holdingSuggestAgain" : "holdingUnlinked" };
   } else if (c.stage === "classification") {
-    fail((await supabase.from("asset_master").update({ locked: false }).eq("isin", c.scope_key)).error);
+    // ISIN types live in asset_master too; name types ("name:…") only in corrections.
+    if (!c.scope_key.startsWith("name:")) {
+      fail((await supabase.from("asset_master").update({ locked: false }).eq("isin", c.scope_key)).error);
+    }
     effect = { kind: "lockReleased" };
   }
 

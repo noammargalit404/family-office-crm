@@ -271,6 +271,7 @@ export const en = {
   "panel.date": "Valuation date",
   "panel.type": "Asset type",
   "panel.locked": "Locked for {isin} in every future file",
+  "panel.lockedByName": "Remembered for \"{name}\" in every future file",
   "panel.lastApproved": "Last approved value: {value}",
   "panel.lastApprovedAsOf": " (as of {date})",
   "panel.change": ", change {pct}%",
@@ -321,7 +322,7 @@ export const en = {
   "corr.effect.unlinkedWaiting": "Future files with this name will need matching again. {n} waiting holdings were unlinked.",
   "corr.effect.holdingUnlinked": "The two names are counted as separate holdings again.",
   "corr.effect.holdingSuggestAgain": "These two names can be suggested as the same holding again.",
-  "corr.effect.lockReleased": "The asset type for this ISIN is no longer locked.",
+  "corr.effect.lockReleased": "The asset type for this holding is no longer remembered.",
   "corr.canonical": "This is the client's own name and can't be unlinked.",
 
   // settings
