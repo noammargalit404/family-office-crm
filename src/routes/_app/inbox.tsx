@@ -6,6 +6,8 @@ import { useRef, useState, type DragEvent } from "react";
 import { PagePlaceholder } from "@/components/page-placeholder";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -42,6 +44,8 @@ function InboxPage() {
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<SourceKind | "auto">("auto");
+  const [fullSnapshot, setFullSnapshot] = useState(false);
+  const [togglingFull, setTogglingFull] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [results, setResults] = useState<UploadResult[]>([]);
@@ -115,7 +119,7 @@ function InboxPage() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("raw_files")
-        .select("id, filename, source, received_at, status, note, storage_path")
+        .select("id, filename, source, received_at, status, note, storage_path, full_snapshot")
         .order("received_at", { ascending: false })
         .limit(100);
       if (error) throw error;
@@ -151,6 +155,7 @@ function InboxPage() {
         source: source === "auto" ? detectSource(file.name) : source,
         storage_path: path,
         status: "stored",
+        full_snapshot: fullSnapshot,
         note: `Uploaded manually (${formatBytes(file.size)})`,
       });
       if (error) {
@@ -176,6 +181,23 @@ function InboxPage() {
     if (inputRef.current) inputRef.current.value = "";
     await qc.invalidateQueries({ queryKey: ["raw_files"] });
     if (out.some((r) => r.outcome === "stored")) await readFiles();
+  }
+
+  /** Marks a file as the client's full holdings report, or unmarks it. Holdings missing from it then count as sold. */
+  async function toggleFull(id: string, value: boolean) {
+    setTogglingFull(id);
+    try {
+      const { error } = await supabase.from("raw_files").update({ full_snapshot: value }).eq("id", id);
+      if (error) throw error;
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["raw_files"] }),
+        qc.invalidateQueries({ queryKey: ["current_positions"] }),
+      ]);
+    } catch (e) {
+      setResults([{ name: "", size: 0, outcome: "error", detail: e instanceof Error ? e.message : String(e) }]);
+    } finally {
+      setTogglingFull(null);
+    }
   }
 
   async function download(path: string, filename: string) {
@@ -222,6 +244,13 @@ function InboxPage() {
             </Button>
             <input ref={inputRef} type="file" multiple hidden accept={ACCEPTED_EXTENSIONS.join(",")}
               onChange={(e) => void handleFiles(e.target.files)} />
+          </div>
+          <div className="mx-auto mt-4 flex max-w-xl items-start justify-center gap-2 text-start">
+            <Checkbox id="full-snapshot" checked={fullSnapshot} onCheckedChange={(v) => setFullSnapshot(v === true)} />
+            <div>
+              <Label htmlFor="full-snapshot" className="text-sm font-normal">{t("inbox.fullSnapshot")}</Label>
+              <p className="text-xs text-muted-foreground">{t("inbox.fullSnapshotHint")}</p>
+            </div>
           </div>
           <p className="mt-3 text-xs text-muted-foreground">{t("inbox.testOnly")}</p>
         </div>
@@ -353,7 +382,18 @@ function InboxPage() {
             <TableBody>
               {files.data!.map((f) => (
                 <TableRow key={f.id}>
-                  <TableCell className="max-w-72 truncate" dir="auto" title={f.filename}>{f.filename}</TableCell>
+                  <TableCell className="max-w-72">
+                    <div className="truncate" dir="auto" title={f.filename}>{f.filename}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      {f.full_snapshot && <Badge variant="outline">{t("inbox.fullBadge")}</Badge>}
+                      {canWrite && (
+                        <button type="button" className="text-xs text-muted-foreground underline disabled:opacity-50"
+                          disabled={togglingFull === f.id} onClick={() => void toggleFull(f.id, !f.full_snapshot)}>
+                          {f.full_snapshot ? t("inbox.unmarkFull") : t("inbox.markFull")}
+                        </button>
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell>{t(`source.${f.source}`)}</TableCell>
                   <TableCell className="whitespace-nowrap">{dateTime(f.received_at)}</TableCell>
                   <TableCell>
