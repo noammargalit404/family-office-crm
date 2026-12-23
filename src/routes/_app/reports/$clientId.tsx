@@ -19,7 +19,7 @@ import type { MessageKey } from "@/lib/i18n/en";
 import { linkMap } from "@/lib/holding-links";
 import { isCounted, isMissingFromBankFile } from "@/lib/positions";
 import { SECTIONS, buildReport, type ReportPosition, type SectionKey } from "@/lib/report";
-import { fundReturn, previousValuations, sumReturns, valueChange, type FundReturn } from "@/lib/returns";
+import { holdingReturn, previousValuations, sumReturns, valueChange, type FundReturn, type ReturnBasis } from "@/lib/returns";
 
 export const Route = createFileRoute("/_app/reports/$clientId")({
   head: () => ({ meta: [{ title: "Client report | Family Office CRM" }] }),
@@ -57,7 +57,7 @@ function ReportCrafter() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("current_positions")
-        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, contributions_cumulative, distributions_cumulative, unfunded_commitment, suppressed, not_in_latest_bank_file")
+        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, contributions_cumulative, distributions_cumulative, unfunded_commitment, suppressed, not_in_latest_bank_file, quantity, stated_gain, stated_return")
         .eq("entity_id", clientId);
       if (error) throw error;
       return data;
@@ -68,7 +68,7 @@ function ReportCrafter() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("holdings_records")
-        .select("id, isin, fund_name, source, as_of_date, nav, currency, contributions_cumulative, distributions_cumulative")
+        .select("id, isin, fund_name, source, as_of_date, nav, currency, contributions_cumulative, distributions_cumulative, quantity")
         .eq("entity_id", clientId).eq("status", "approved");
       if (error) throw error;
       return data;
@@ -101,6 +101,7 @@ function ReportCrafter() {
       id: p.id!, fund_name: p.fund_name, isin: p.isin, currency: p.currency, nav: p.nav, as_of_date: p.as_of_date,
       asset_class: (p.effective_class ?? "unknown") as AssetClass, source: p.source ?? "manual", lag_days: p.lag_days,
       contributions_cumulative: p.contributions_cumulative, distributions_cumulative: p.distributions_cumulative,
+      quantity: p.quantity, stated_gain: p.stated_gain, stated_return: p.stated_return,
       unfunded_commitment: p.unfunded_commitment,
     })), [positions.data]);
   const hidden = (positions.data ?? []).filter((p) => p.suppressed).length;
@@ -232,9 +233,23 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
 
   // earnings: holdings that report the amount paid in
   const allItems = report.sections.flatMap((s) => s.items);
+  // From the amount invested, else from the gain or return % the statement prints.
   const earned = allItems
-    .map((p) => ({ p, ret: fundReturn(p) }))
-    .filter((x): x is { p: ReportPosition; ret: FundReturn } => x.ret !== null);
+    .map((p) => ({ p, hr: holdingReturn(p) }))
+    .filter((x): x is { p: ReportPosition; hr: { ret: FundReturn; basis: ReturnBasis } } => x.hr !== null)
+    .map(({ p, hr }) => ({ p, ret: hr.ret, basis: hr.basis }));
+  const anyStated = earned.some((x) => x.basis === "stated");
+  // Gain since each holding's previous statement, per currency (only holdings that appear in both).
+  const sinceLast: Record<string, { gain: number; base: number; n: number }> = {};
+  for (const p of allItems) {
+    const ch = valueChange(p, previous.get(p.id) ?? null);
+    if (!ch) continue;
+    const k = p.currency ?? "?";
+    const t = (sinceLast[k] ??= { gain: 0, base: 0, n: 0 });
+    t.gain += ch.change;
+    t.base += ch.previous;
+    t.n += 1;
+  }
   const earnedTotals = sumReturns(earned.map((x) => ({ currency: x.p.currency, r: x.ret })));
   const dates = allItems.map((p) => p.as_of_date).filter((d): d is string => !!d).sort();
   const largest = [...report.allocation].sort((a, b) => (b.share ?? 0) - (a.share ?? 0))[0];
@@ -243,6 +258,14 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
   const summary: string[] = [r("rep.summary.value", { total: totals(report.totals) })];
   if (largest && largest.share !== null && report.allocation.length > 1) {
     summary.push(r("rep.summary.largest", { pct: Math.round(largest.share * 100), group: r(`class.${largest.key}`) }));
+  }
+  const sinceEntries = Object.entries(sinceLast);
+  if (sinceEntries.length === 1) {
+    const [ccy, x] = sinceEntries[0]!;
+    summary.push(r("rep.summary.sinceLast", {
+      n: x.n, gainWord: r(x.gain >= 0 ? "rep.gainWord.gain" : "rep.gainWord.loss"),
+      gain: money(Math.abs(x.gain), ccy), pct: pct(x.base > 0 ? x.gain / x.base : 0, true),
+    }));
   }
   const singleEarn = Object.entries(earnedTotals);
   if (singleEarn.length === 1) {
@@ -254,7 +277,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
   }
   const ranked = [...earned].sort((a, b) => b.ret.roic - a.ret.roic);
   // Cash has no "amount invested", so it is not listed as missing.
-  const missing = allItems.filter((p) => p.asset_class !== "cash" && fundReturn(p) === null);
+  const missing = allItems.filter((p) => p.asset_class !== "cash" && holdingReturn(p) === null);
   if (ranked.length >= 2) {
     const best = ranked[0]!;
     const worst = ranked.at(-1)!;
@@ -353,7 +376,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
             const fundCols = opt.fundDetails && s.key === "alternatives" &&
               s.items.some((p) => p.contributions_cumulative !== null || p.distributions_cumulative !== null || p.unfunded_commitment !== null);
             const showChange = opt.changes && s.items.some((p) => previous.has(p.id));
-            const showRoic = opt.earnings && s.items.some((p) => fundReturn(p) !== null);
+            const showRoic = opt.earnings && s.items.some((p) => holdingReturn(p) !== null);
             const cols = 2 + (fundCols ? 3 : 0) + (showChange ? 1 : 0) + (showRoic ? 1 : 0);
             return (
               <section key={s.key} className="mt-8">
@@ -390,7 +413,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                       )}
                       {g.items.map((p) => {
                         const ch = valueChange(p, previous.get(p.id) ?? null);
-                        const ret = showRoic ? fundReturn(p) : null;
+                        const ret = showRoic ? (holdingReturn(p)?.ret ?? null) : null;
                         return (
                           <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
                             <td className={`py-2 pe-2 ${s.groups.length > 1 ? "ps-3" : ""}`}>
@@ -414,6 +437,9 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                                 {ch ? (
                                   <>
                                     <span className={ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : ""}>{pct(ch.pct, true)}</span>
+                                    <div className={`text-xs ${ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : "text-neutral-500"}`}>
+                                      {money(ch.change, p.currency)}
+                                    </div>
                                     {ch.previousDate && <div className="text-xs text-neutral-500">{r("rep.sincePrev", { date: date(ch.previousDate) })}</div>}
                                     {ch.netFlow !== null && ch.netFlow !== 0 && (
                                       <div className="text-xs text-neutral-500">
@@ -462,12 +488,14 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                     </tr>
                   </thead>
                   <tbody>
-                    {ranked.map(({ p, ret }, i) => (
+                    {ranked.map(({ p, ret, basis }, i) => (
                       <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
                         <td className="py-2 pe-2 tabular-nums text-neutral-500">{i + 1}</td>
                         <td className="py-2 pe-2">
                           <div dir="auto">{p.fund_name ?? "—"}</div>
-                          <div className="text-xs text-neutral-500">{r(`class.${p.asset_class}`)}</div>
+                          <div className="text-xs text-neutral-500">
+                            {r(`class.${p.asset_class}`)}{basis === "stated" ? ` · ${r("rep.asStated")}` : ""}
+                          </div>
                           {/* bar: length = size of the return, green above zero, red below */}
                           <div className="mt-1 h-1.5 w-full max-w-40 rounded bg-neutral-100" aria-hidden>
                             <div className="h-1.5 rounded" style={{
@@ -508,7 +536,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                 <div className="mt-4 rounded-md border border-neutral-200 bg-neutral-50 p-4">
                   <div className="text-sm font-semibold text-neutral-900">{r("rep.howToRead")}</div>
                   <ul className="mt-2 list-disc space-y-1 ps-5 text-[12.5px] text-neutral-700">
-                    {(["rep.howToRead.1", "rep.howToRead.2", "rep.howToRead.3", "rep.howToRead.4", "rep.howToRead.5", "rep.howToRead.6"] as const)
+                    {(["rep.howToRead.1", "rep.howToRead.2", "rep.howToRead.3", "rep.howToRead.4", "rep.howToRead.5", "rep.howToRead.6", ...(anyStated ? ["rep.howToRead.7"] as const : [])] as const)
                       .map((k) => <li key={k}>{r(k)}</li>)}
                   </ul>
                 </div>

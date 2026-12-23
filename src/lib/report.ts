@@ -17,6 +17,10 @@ export type ReportPosition = {
   contributions_cumulative: number | null;
   distributions_cumulative: number | null;
   unfunded_commitment: number | null;
+  /** As printed on the statement (optional: older callers don't pass them). */
+  quantity?: number | null;
+  stated_gain?: number | null;
+  stated_return?: number | null;
 };
 
 export type SectionKey = "bank" | "alternatives" | "notes";

@@ -20,6 +20,14 @@ export type ExtractedRecord = {
   distributions_period: number | null;
   distributions_cumulative: number | null;
   unfunded_commitment: number | null;
+  /** Units held, as printed. */
+  quantity: number | null;
+  /** Price per unit, as printed (may be in another currency than the value). */
+  unit_price: number | null;
+  /** Gain or loss in the value's currency, as printed. */
+  stated_gain: number | null;
+  /** Return as printed, as a fraction (24.1% → 0.241). */
+  stated_return: number | null;
   asset_class: AssetClass;
   confidence: number;
   source_snippet: string | null;
@@ -28,8 +36,24 @@ export type ExtractedRecord = {
 
 export const NUMBER_FIELDS = [
   "nav", "contributions_period", "contributions_cumulative", "distributions_period",
-  "distributions_cumulative", "unfunded_commitment",
+  "distributions_cumulative", "unfunded_commitment", "quantity", "unit_price", "stated_gain",
 ] as const;
+
+/**
+ * A printed percentage as a fraction: "+24.1%" → 0.241, "(3.5%)" → -0.035.
+ * A number from a percent-formatted spreadsheet cell is already a fraction (0.241) and is kept;
+ * a bare number above 1 (e.g. 24.1 in a "Return %" column) is read as percent.
+ */
+export function toFraction(v: unknown): number | null {
+  if (typeof v === "number") {
+    if (!Number.isFinite(v)) return null;
+    return Math.abs(v) > 1 ? v / 100 : v;
+  }
+  const n = toNumber(v);
+  if (n === null) return null;
+  if (String(v).includes("%")) return n / 100;
+  return Math.abs(n) > 1 ? n / 100 : n;
+}
 
 export function toNumber(v: unknown): number | null {
   if (v === null || v === undefined || v === "") return null;
@@ -117,6 +141,10 @@ export function validateRecord(raw: Record<string, unknown>, defaults: { confide
     nums[k] = toNumber(raw[k]);
     if (raw[k] !== null && raw[k] !== undefined && raw[k] !== "" && nums[k] === null) notes.push(`unreadable ${k} "${String(raw[k])}"`);
   }
+  const stated_return = toFraction(raw["stated_return"]);
+  if (raw["stated_return"] !== null && raw["stated_return"] !== undefined && raw["stated_return"] !== "" && stated_return === null) {
+    notes.push(`unreadable stated_return "${String(raw["stated_return"])}"`);
+  }
   const cls = str("asset_class");
   const asset_class = (ASSET_CLASSES as string[]).includes(cls ?? "") ? (cls as AssetClass) : "unknown";
   const c = Number(raw["confidence"]);
@@ -128,6 +156,7 @@ export function validateRecord(raw: Record<string, unknown>, defaults: { confide
     currency,
     as_of_date,
     ...nums,
+    stated_return,
     asset_class,
     confidence: Number.isFinite(c) ? Math.min(1, Math.max(0, c)) : defaults.confidence,
     source_snippet: str("source_snippet")?.slice(0, 500) ?? null,
@@ -161,6 +190,14 @@ const ALIASES: Record<string, string[]> = {
   distributions_cumulative: ["distributions cumulative", "cumulative distributions", "total distributions", "distributions to date",
     "income received", "total income", "coupons received", "dividends received", "הכנסות שהתקבלו", "קופונים שהתקבלו"],
   unfunded_commitment: ["unfunded commitment", "unfunded", "remaining commitment", "uncalled commitment", "uncalled capital"],
+  quantity: ["quantity", "qty", "units", "shares", "nominal", "nominal value", "holdings quantity", "כמות", "יחידות",
+    "כמות יחידות", "ערך נקוב", "ע נ"],
+  unit_price: ["price", "unit price", "last price", "market price", "closing price", "nav per unit", "שער", "מחיר",
+    "שער אחרון", "שער נוכחי", "מחיר ליחידה"],
+  stated_gain: ["gain loss", "gain/loss", "unrealized gain", "unrealised gain", "unrealized gain loss", "unrealized p l",
+    "profit loss", "p l", "pnl", "רווח הפסד", "רווח/הפסד", "רווח והפסד", "רווח / הפסד", "רווח"],
+  stated_return: ["return", "return %", "% return", "performance", "total return", "change %", "% change",
+    "תשואה", "תשואה %", "% תשואה", "שינוי %", "% שינוי", "תשואה מצטברת"],
   asset_class: ["asset class", "type", "instrument type", "security type", "asset type", "סוג נכס", "סוג", "סוג נייר"],
 };
 

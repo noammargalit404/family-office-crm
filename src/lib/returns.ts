@@ -38,6 +38,31 @@ export function fundReturn(p: {
 export type ReturnTotals = Record<string, { paidIn: number; distributed: number; value: number; gain: number; roic: number; multiple: number; count: number }>;
 
 /** Sums fund returns per currency (never across currencies). */
+/** Where a return came from: the amount invested, or the gain / return printed on the statement. */
+export type ReturnBasis = "invested" | "stated";
+
+/**
+ * Return for one holding: from the amount invested when known, else from the gain or return % the
+ * statement prints. A printed gain gives cost = value - gain; a printed return r gives cost = value / (1 + r).
+ */
+export function holdingReturn(p: {
+  nav: number | null;
+  contributions_cumulative: number | null;
+  distributions_cumulative: number | null;
+  stated_gain?: number | null;
+  stated_return?: number | null;
+}): { ret: FundReturn; basis: ReturnBasis } | null {
+  const fromInvested = fundReturn(p);
+  if (fromInvested) return { ret: fromInvested, basis: "invested" };
+  if (p.nav === null) return null;
+  let cost: number | null = null;
+  if (p.stated_gain !== null && p.stated_gain !== undefined) cost = p.nav - p.stated_gain;
+  else if (p.stated_return !== null && p.stated_return !== undefined && 1 + p.stated_return > 0) cost = p.nav / (1 + p.stated_return);
+  if (cost === null || cost <= 0) return null;
+  const ret = fundReturn({ nav: p.nav, contributions_cumulative: cost, distributions_cumulative: 0 });
+  return ret ? { ret, basis: "stated" } : null;
+}
+
 export function sumReturns(items: { currency: string | null; r: FundReturn }[]): ReturnTotals {
   const out: ReturnTotals = {};
   for (const { currency, r } of items) {
@@ -66,7 +91,7 @@ export type ValueChange = {
   netFlow: number | null;
 };
 
-type Flows = { contributions_cumulative?: number | null; distributions_cumulative?: number | null };
+type Flows = { contributions_cumulative?: number | null; distributions_cumulative?: number | null; quantity?: number | null };
 
 /**
  * Change since the previous approved valuation of the same holding (same currency only).
@@ -79,6 +104,15 @@ export function valueChange(
 ): ValueChange | null {
   if (!previous || current.nav === null || previous.nav === null || previous.nav === 0) return null;
   if (current.currency && previous.currency && current.currency !== previous.currency) return null;
+  // Best: units on both statements. The gain is on the units held last time, valued at today's value per unit,
+  // so buying or selling units is not counted, and a price in another currency doesn't matter.
+  const qNow = current.quantity ?? null;
+  const qBefore = previous.quantity ?? null;
+  if (qNow !== null && qBefore !== null && qNow > 0 && qBefore > 0) {
+    const oldUnitsNow = current.nav * (qBefore / qNow);
+    const gain = oldUnitsNow - previous.nav;
+    return { previous: previous.nav, previousDate: previous.as_of_date, change: gain, pct: gain / previous.nav, netFlow: current.nav - oldUnitsNow };
+  }
   const inNow = current.contributions_cumulative ?? null;
   const inBefore = previous.contributions_cumulative ?? null;
   let netFlow: number | null = null;
@@ -123,6 +157,7 @@ export function previousValuations<T extends { id: string; isin: string | null; 
         nav: best.nav, currency: best.currency, as_of_date: best.as_of_date,
         contributions_cumulative: best.contributions_cumulative ?? null,
         distributions_cumulative: best.distributions_cumulative ?? null,
+        quantity: best.quantity ?? null,
       });
     }
   }
