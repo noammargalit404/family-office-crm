@@ -303,7 +303,11 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
                     {ASSET_CLASSES.map((c) => <SelectItem key={c} value={c}>{t(`class.${c}`)}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                {r.isin && <p className="mt-1 text-xs text-muted-foreground">{t("panel.locked", { isin: r.isin })}</p>}
+                {r.isin ? (
+                  <p className="mt-1 text-xs text-muted-foreground">{t("panel.locked", { isin: r.isin })}</p>
+                ) : r.fund_name ? (
+                  <p className="mt-1 text-xs text-muted-foreground">{t("panel.lockedByName", { name: r.fund_name })}</p>
+                ) : null}
               </div>
             </div>
             {previous.data && (

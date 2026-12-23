@@ -13,6 +13,7 @@ import { previousApproved } from "@/lib/previous-value";
 import { jumpFlag } from "@/lib/review-rules";
 import { valueScope } from "@/lib/review-scope";
 import { readXlsx, type Cell } from "@/lib/xlsx";
+import { linkMap, rawHoldingKey } from "@/lib/holding-links";
 
 type Db = SupabaseClient<Database>;
 
@@ -215,6 +216,25 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
       for (const a of am) if (a.locked) locked.set(a.isin, a.asset_class);
     }
 
+    // Types remembered by name, for holdings without an ISIN (follows "same holding" links).
+    const byName = new Map<string, AssetClass>();
+    const nameKeys = [...new Set(records.filter((r) => !r.isin).map((r) => rawHoldingKey(r)).filter((k): k is string => !!k))];
+    if (nameKeys.length) {
+      const { data: lk, error: lkErr } = await db.from("corrections").select("scope_key, corrected_value")
+        .eq("stage", "dedup").eq("status", "active").in("scope_key", nameKeys.map((k) => `holding:${k}`));
+      if (lkErr) throw lkErr;
+      const links = linkMap(lk);
+      const lookFor = [...new Set(nameKeys.flatMap((k) => [k, links.get(k) ?? k]))];
+      const { data: tc, error: tcErr } = await db.from("corrections").select("scope_key, corrected_value")
+        .eq("stage", "classification").eq("status", "active").in("scope_key", lookFor);
+      if (tcErr) throw tcErr;
+      const typeOf = new Map<string, string>(tc.map((c) => [String(c.scope_key), String(c.corrected_value ?? "")]));
+      for (const k of nameKeys) {
+        const t = typeOf.get(k) ?? typeOf.get(links.get(k) ?? "");
+        if (t && (ASSET_CLASSES as string[]).includes(t)) byName.set(k, t as AssetClass);
+      }
+    }
+
     // Remembered manual fixes: same source + holding + same wrong value => apply the fix.
     const scopes = records.flatMap((r) => (["nav", "as_of_date", "currency", "contributions_cumulative", "distributions_cumulative"] as const).map((f) => valueScope({ source: file.source, fund_name: r.fund_name }, f)));
     const fixes = new Map<string, { original_value: string | null; corrected_value: string | null }>();
@@ -261,7 +281,8 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
       const entityId = await linkClient(db, r.investor_name);
       const notes = [...r.notes, ...appliedFixes];
       let cls = r.asset_class;
-      const lockedCls = r.isin ? locked.get(r.isin) : undefined;
+      const nameKey = r.isin ? null : rawHoldingKey(r);
+      const lockedCls = r.isin ? locked.get(r.isin) : nameKey ? byName.get(nameKey) : undefined;
       if (lockedCls && lockedCls !== cls) {
         notes.push(`classification locked to ${lockedCls} (file said ${cls})`);
         cls = lockedCls;
