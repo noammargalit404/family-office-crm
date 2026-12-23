@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 
 import type { AssetClass } from "./extraction";
+import { differentScope, linkScope, rawHoldingKey } from "./holding-links";
 import { normalizeName } from "./names";
 import { recomputeFlags, approvalBlockers } from "./review-rules";
 import { valueScope } from "./review-scope";
@@ -140,6 +141,24 @@ export async function setPaidBack(r: QueueRecord, amount: number | null) {
   await saveRecord(r, { distributions_cumulative: amount }, `amount paid back changed by ops (${r.distributions_cumulative ?? "empty"} → ${amount ?? "empty"})`);
 }
 
+/**
+ * Ops confirm that this holding is the same as one the client already has under another name
+ * (or the bank's ISIN). Remembered for every client and every future file; revocable on the Corrections page.
+ */
+export async function linkSameHolding(r: QueueRecord, targetKey: string, targetName: string) {
+  const raw = rawHoldingKey(r);
+  if (!raw) throw new Error("This holding has no name or ISIN to link");
+  if (raw === targetKey) return;
+  await recordCorrection("dedup", linkScope(raw), null, targetKey, `"${r.fund_name ?? raw}" is the same holding as "${targetName}"`);
+}
+
+/** Ops say the two names are different holdings, so the pair is not suggested again. */
+export async function markDifferentHolding(r: QueueRecord, targetKey: string, targetName: string) {
+  const raw = rawHoldingKey(r);
+  if (!raw) return;
+  await recordCorrection("dedup", differentScope(raw, targetKey), null, "different", `"${r.fund_name ?? raw}" is not the same holding as "${targetName}"`);
+}
+
 export async function setDate(r: QueueRecord, date: string | null) {
   if (date === r.as_of_date) return;
   await recordCorrection("extraction", valueScope(r, "as_of_date"), r.as_of_date, date, `date fixed on "${r.fund_name ?? ""}"`);
@@ -244,7 +263,8 @@ export type CorrectionRow = {
  * Holdings that were already approved are not changed; use "Undo approval" for those.
  */
 export type RevokeEffect =
-  | { kind: "notApplied" } | { kind: "suggestAgain" } | { kind: "unlinked"; waiting: number } | { kind: "lockReleased" };
+  | { kind: "notApplied" } | { kind: "suggestAgain" } | { kind: "unlinked"; waiting: number } | { kind: "lockReleased" }
+  | { kind: "holdingUnlinked" } | { kind: "holdingSuggestAgain" };
 
 /** Thrown when someone tries to unlink a client's own (canonical) name. */
 export class CanonicalNameError extends Error {}
@@ -282,6 +302,8 @@ export async function revokeCorrection(c: CorrectionRow): Promise<RevokeEffect> 
       }
       effect = { kind: "unlinked", waiting: unlinked };
     }
+  } else if (c.stage === "dedup") {
+    effect = { kind: c.scope_key.startsWith("holding-different:") ? "holdingSuggestAgain" : "holdingUnlinked" };
   } else if (c.stage === "classification") {
     fail((await supabase.from("asset_master").update({ locked: false }).eq("isin", c.scope_key)).error);
     effect = { kind: "lockReleased" };

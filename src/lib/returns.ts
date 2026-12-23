@@ -94,22 +94,28 @@ export function valueChange(
 }
 
 /** Key that identifies the same holding across files (matches the current_positions view). */
-export function holdingKey(p: { isin: string | null; fund_name: string | null; source: string | null }): string {
-  return `${p.source ?? ""}|${p.isin ?? `name:${(p.fund_name ?? "").toLowerCase()}`}`;
+export function holdingKey(
+  p: { isin: string | null; fund_name: string | null; source: string | null },
+  links?: Map<string, string>,
+): string {
+  const raw = p.isin ?? `name:${(p.fund_name ?? "").toLowerCase()}`;
+  return `${p.source ?? ""}|${links?.get(raw) ?? raw}`;
 }
 
 /** For each current holding, the latest earlier approved valuation of the same holding from the same source. */
 export function previousValuations<T extends { id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null }>(
   current: T[],
   approvedHistory: ({ id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null } & Flows)[],
+  /** "Same holding" links (raw key → linked key), so a renamed holding still finds its previous value. */
+  links?: Map<string, string>,
 ): Map<string, { nav: number | null; currency: string | null; as_of_date: string | null } & Flows> {
   const out = new Map<string, { nav: number | null; currency: string | null; as_of_date: string | null } & Flows>();
   for (const c of current) {
     if (!c.as_of_date) continue;
-    const key = holdingKey(c);
+    const key = holdingKey(c, links);
     let best: (typeof approvedHistory)[number] | null = null;
     for (const h of approvedHistory) {
-      if (h.id === c.id || !h.as_of_date || h.as_of_date >= c.as_of_date || holdingKey(h) !== key) continue;
+      if (h.id === c.id || !h.as_of_date || h.as_of_date >= c.as_of_date || holdingKey(h, links) !== key) continue;
       if (!best || (best.as_of_date ?? "") < h.as_of_date) best = h;
     }
     if (best) {

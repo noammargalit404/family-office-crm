@@ -13,10 +13,11 @@ import { useAuth } from "@/lib/auth";
 import { ENTITY_TYPE_LABELS, type EntityType } from "@/lib/entities";
 import { ASSET_CLASSES, type AssetClass } from "@/lib/extraction";
 import { flagLabel } from "@/lib/flags";
+import { suggestSameHolding } from "@/lib/holding-links";
 import { LANGUAGES, useI18n } from "@/lib/i18n";
 import { suggestClients } from "@/lib/names";
 import {
-  approve, createClientAndLink, linkClient, reject, rejectSuggestion, restoreRejected, setAssetClass, setCurrency, setDate,
+  approve, createClientAndLink, linkClient, linkSameHolding, markDifferentHolding, reject, rejectSuggestion, restoreRejected, setAssetClass, setCurrency, setDate,
   setInvested, setPaidBack, setValue, toggleFlagged, undoApproval, type QueueRecord,
 } from "@/lib/review-actions";
 import { previousApproved } from "@/lib/previous-value";
@@ -87,6 +88,33 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
       rejectedKeys: c.entity_aliases.filter((a) => a.status === "rejected").map((a) => a.alias_key),
     })));
   }, [record?.investor_name, record?.entity_id, clients.data]);
+
+  // The client's current holdings and the remembered "same holding" decisions, for the suggestion below.
+  const clientHoldings = useQuery({
+    queryKey: ["current_positions", record?.entity_id, "same-holding"],
+    enabled: !!record?.entity_id && !!record?.fund_name,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("current_positions")
+        .select("id, fund_name, isin, currency, nav, as_of_date").eq("entity_id", record!.entity_id!);
+      if (error) throw error;
+      return data.filter((p): p is typeof p & { id: string } => !!p.id);
+    },
+  });
+  const holdingDecisions = useQuery({
+    queryKey: ["corrections", "dedup-active"],
+    enabled: !!record?.entity_id && !!record?.fund_name,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("corrections")
+        .select("scope_key, corrected_value").eq("stage", "dedup").eq("status", "active");
+      if (error) throw error;
+      return data;
+    },
+  });
+  const sameHolding = useMemo(() => {
+    if (!record || !clientHoldings.data || !holdingDecisions.data) return null;
+    if (record.status === "approved" || record.status === "rejected") return null;
+    return suggestSameHolding(record, clientHoldings.data.filter((c) => c.id !== record.id), holdingDecisions.data);
+  }, [record, clientHoldings.data, holdingDecisions.data]);
 
   if (!record) return null;
   const r = record;
@@ -204,6 +232,32 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
               <p className="text-muted-foreground">{t("panel.notMatched")}</p>
             )}
           </section>
+
+          {/* ---------- same holding under another name ---------- */}
+          {sameHolding && (
+            <section className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
+              <h3 className="font-semibold">{t("panel.sameHoldingTitle")}</h3>
+              <p>
+                {t("panel.sameHoldingText", {
+                  name: sameHolding.candidate.fund_name ?? "—",
+                  date: sameHolding.candidate.as_of_date ? fmtDate(sameHolding.candidate.as_of_date) : "—",
+                })}
+              </p>
+              <p className="text-xs text-muted-foreground">{t("panel.sameHoldingHint")}</p>
+              {editable && (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" disabled={busy}
+                    onClick={() => void run(() => linkSameHolding(r, sameHolding.targetKey, sameHolding.candidate.fund_name ?? sameHolding.targetKey))}>
+                    {t("panel.sameHoldingYes")}
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={busy}
+                    onClick={() => void run(() => markDifferentHolding(r, sameHolding.targetKey, sameHolding.candidate.fund_name ?? sameHolding.targetKey))}>
+                    {t("panel.sameHoldingNo")}
+                  </Button>
+                </div>
+              )}
+            </section>
+          )}
 
           {/* ---------- values ---------- */}
           <section className="space-y-3">

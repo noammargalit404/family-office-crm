@@ -79,3 +79,13 @@ describe("valueChange with money added or paid out", () => {
     expect(c.change).toBe(200_000);
   });
 });
+
+describe("previousValuations with a same-holding link", () => {
+  it("finds the previous value under the old name", () => {
+    const cur = [{ id: "n", isin: null, fund_name: "Northbridge Fund III, L.P.", source: "apex", as_of_date: "2026-12-31" }];
+    const hist = [{ id: "o", isin: null, fund_name: "Northbridge Fund III", source: "apex", as_of_date: "2026-09-30", nav: 100, currency: "USD" }];
+    expect(previousValuations(cur, hist).get("n")).toBeUndefined();
+    const links = new Map([["name:northbridge fund iii, l.p.", "name:northbridge fund iii"]]);
+    expect(previousValuations(cur, hist, links).get("n")?.nav).toBe(100);
+  });
+});
