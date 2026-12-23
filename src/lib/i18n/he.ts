@@ -117,6 +117,8 @@ export const he: Record<MessageKey, string> = {
   "inbox.email.imported": "יובא",
   "inbox.email.no_attachment": "אין קובץ מצורף: נוצרה משימה",
   "inbox.email.unsupported": "קובץ לא נתמך: נוצרה משימה",
+  "inbox.email.duplicate": "כבר התקבל",
+  "inbox.email.duplicateHint": "זה אותו קובץ שכבר התקבל, ולכן הוא דולג. כדי לקרוא אותו שוב, לחצו \"קריאה מחדש\" ברשימת הקבצים למטה.",
   "inbox.email.failed": "נכשל",
   "inbox.reading": "קורא את {name}…",
   "inbox.readingDone": "הקריאה הסתיימה. התוצאות נמצאות בתור הבדיקה.",

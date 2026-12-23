@@ -116,6 +116,8 @@ export const en = {
   "inbox.email.imported": "Imported",
   "inbox.email.no_attachment": "No attachment: task created",
   "inbox.email.unsupported": "Unsupported file: task created",
+  "inbox.email.duplicate": "Already received",
+  "inbox.email.duplicateHint": "Same file as one received before, so it was skipped. To read it again, use \"Read again\" in the files list below.",
   "inbox.email.failed": "Failed",
   "inbox.reading": "Reading {name}…",
   "inbox.readingDone": "Reading finished. Results are in the Review queue.",
