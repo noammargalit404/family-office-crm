@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fundReturn, previousValuations, sumReturns, valueChange } from "./returns";
+import { fundReturn, holdingReturn, previousValuations, sumReturns, valueChange } from "./returns";
 
 describe("fundReturn", () => {
   it("computes gain, return on invested capital and multiples", () => {
@@ -87,5 +87,42 @@ describe("previousValuations with a same-holding link", () => {
     expect(previousValuations(cur, hist).get("n")).toBeUndefined();
     const links = new Map([["name:northbridge fund iii, l.p.", "name:northbridge fund iii"]]);
     expect(previousValuations(cur, hist, links).get("n")?.nav).toBe(100);
+  });
+});
+
+describe("valueChange with units", () => {
+  it("gain is on the units held last time; buying more units is not profit", () => {
+    // 100 units worth 10,000, then 150 units worth 16,500 (price 100 -> 110)
+    const c = valueChange({ nav: 16_500, currency: "ILS", quantity: 150 }, { nav: 10_000, currency: "ILS", as_of_date: "2026-12-20", quantity: 100 })!;
+    expect(c.change).toBeCloseTo(1_000);
+    expect(c.pct).toBeCloseTo(0.1);
+    expect(c.netFlow).toBeCloseTo(5_500);
+  });
+  it("same units: the plain change", () => {
+    const c = valueChange({ nav: 9_000, currency: "ILS", quantity: 100 }, { nav: 10_000, currency: "ILS", as_of_date: null, quantity: 100 })!;
+    expect(c.change).toBeCloseTo(-1_000);
+    expect(c.netFlow).toBeCloseTo(0);
+  });
+});
+
+describe("holdingReturn", () => {
+  it("prefers the amount invested", () => {
+    const r = holdingReturn({ nav: 120, contributions_cumulative: 100, distributions_cumulative: 0, stated_gain: 50 })!;
+    expect(r.basis).toBe("invested");
+    expect(r.ret.gain).toBe(20);
+  });
+  it("uses a printed gain", () => {
+    const r = holdingReturn({ nav: 165_600, contributions_cumulative: null, distributions_cumulative: null, stated_gain: 32_000 })!;
+    expect(r.basis).toBe("stated");
+    expect(r.ret.paidIn).toBe(133_600);
+    expect(r.ret.gain).toBe(32_000);
+  });
+  it("uses a printed return %", () => {
+    const r = holdingReturn({ nav: 124.1, contributions_cumulative: null, distributions_cumulative: null, stated_return: 0.241 })!;
+    expect(r.ret.paidIn).toBeCloseTo(100);
+    expect(r.ret.roic).toBeCloseTo(0.241);
+  });
+  it("nothing printed, nothing invested: no return", () => {
+    expect(holdingReturn({ nav: 100, contributions_cumulative: null, distributions_cumulative: null })).toBeNull();
   });
 });

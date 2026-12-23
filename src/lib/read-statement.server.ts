@@ -38,6 +38,10 @@ const FIELD_SCHEMA = {
   distributions_period: { type: ["number", "null"] },
   distributions_cumulative: { type: ["number", "null"] },
   unfunded_commitment: { type: ["number", "null"] },
+  quantity: { type: ["number", "null"], description: "Units / shares / nominal held, as printed" },
+  unit_price: { type: ["number", "null"], description: "Price per unit, as printed" },
+  stated_gain: { type: ["number", "null"], description: "Gain or loss amount as printed, in the same currency as nav; negative for a loss" },
+  stated_return: { type: ["number", "null"], description: "Return as printed, as a fraction: 24.1% is 0.241, -3.5% is -0.035" },
   asset_class: { type: "string", enum: ASSET_CLASSES },
   confidence: { type: "number", description: "0 to 1: how sure you are this row is read correctly" },
   source_snippet: { type: ["string", "null"], description: "The short text the numbers were read from" },
@@ -55,6 +59,9 @@ Rules:
 - contributions_cumulative is the total amount the investor has put in: paid-in capital for funds, or the
   purchase cost / cost basis for securities and notes. distributions_cumulative is the total paid back to date
   (distributions, coupons, dividends). Only fill them when the document states them.
+- quantity, unit_price, stated_gain and stated_return: copy them only when the document prints them for that
+  holding. stated_return is a return or change %, never a bond's yield to maturity. If the document says the
+  return covers a period (e.g. year to date), add a note saying so.
 - Skip subtotal and total rows.
 - confidence: lower it when a value was hard to read or ambiguous.`;
 
@@ -295,6 +302,10 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
         distributions_period: r.distributions_period,
         distributions_cumulative: r.distributions_cumulative,
         unfunded_commitment: r.unfunded_commitment,
+        quantity: r.quantity,
+        unit_price: r.unit_price,
+        stated_gain: r.stated_gain,
+        stated_return: r.stated_return,
         asset_class: cls,
         extracted_asset_class: r.asset_class,
         extracted_nav: navAsRead,
