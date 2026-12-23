@@ -67,7 +67,7 @@ function ReportCrafter() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("holdings_records")
-        .select("id, isin, fund_name, source, as_of_date, nav, currency")
+        .select("id, isin, fund_name, source, as_of_date, nav, currency, contributions_cumulative, distributions_cumulative")
         .eq("entity_id", clientId).eq("status", "approved");
       if (error) throw error;
       return data;
@@ -404,6 +404,11 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                                   <>
                                     <span className={ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : ""}>{pct(ch.pct, true)}</span>
                                     {ch.previousDate && <div className="text-xs text-neutral-500">{r("rep.sincePrev", { date: date(ch.previousDate) })}</div>}
+                                    {ch.netFlow !== null && ch.netFlow !== 0 && (
+                                      <div className="text-xs text-neutral-500">
+                                        {r(ch.netFlow > 0 ? "rep.moneyAdded" : "rep.moneyOut", { amount: money(Math.abs(ch.netFlow), p.currency) })}
+                                      </div>
+                                    )}
                                   </>
                                 ) : "—"}
                               </td>

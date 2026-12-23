@@ -56,17 +56,41 @@ export function sumReturns(items: { currency: string | null; r: FundReturn }[]):
   return out;
 }
 
-export type ValueChange = { previous: number; previousDate: string | null; change: number; pct: number };
+export type ValueChange = {
+  previous: number;
+  previousDate: string | null;
+  /** Change in value, minus money added and plus money paid out in between (when both are known). */
+  change: number;
+  pct: number;
+  /** Money added (+) or taken out (−) in between; null when it can't be told from the figures. */
+  netFlow: number | null;
+};
 
-/** Change since the previous approved valuation of the same holding (same currency only). */
+type Flows = { contributions_cumulative?: number | null; distributions_cumulative?: number | null };
+
+/**
+ * Change since the previous approved valuation of the same holding (same currency only).
+ * When both valuations state the amount invested, new money is taken out of the change, and money
+ * paid back is added to it, so a top-up doesn't look like growth.
+ */
 export function valueChange(
-  current: { nav: number | null; currency: string | null },
-  previous: { nav: number | null; currency: string | null; as_of_date: string | null } | null,
+  current: { nav: number | null; currency: string | null } & Flows,
+  previous: ({ nav: number | null; currency: string | null; as_of_date: string | null } & Flows) | null,
 ): ValueChange | null {
   if (!previous || current.nav === null || previous.nav === null || previous.nav === 0) return null;
   if (current.currency && previous.currency && current.currency !== previous.currency) return null;
-  const change = current.nav - previous.nav;
-  return { previous: previous.nav, previousDate: previous.as_of_date, change, pct: change / previous.nav };
+  const inNow = current.contributions_cumulative ?? null;
+  const inBefore = previous.contributions_cumulative ?? null;
+  let netFlow: number | null = null;
+  let change = current.nav - previous.nav;
+  if (inNow !== null && inBefore !== null) {
+    const paidOut = (current.distributions_cumulative ?? 0) - (previous.distributions_cumulative ?? 0);
+    netFlow = (inNow - inBefore) - paidOut;
+    change = change - (inNow - inBefore) + paidOut;
+  }
+  // Measured against what was there before plus any new money, so a big top-up doesn't inflate the %.
+  const base = previous.nav + Math.max(0, netFlow ?? 0);
+  return { previous: previous.nav, previousDate: previous.as_of_date, change, pct: base > 0 ? change / base : 0, netFlow };
 }
 
 /** Key that identifies the same holding across files (matches the current_positions view). */
@@ -77,9 +101,9 @@ export function holdingKey(p: { isin: string | null; fund_name: string | null; s
 /** For each current holding, the latest earlier approved valuation of the same holding from the same source. */
 export function previousValuations<T extends { id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null }>(
   current: T[],
-  approvedHistory: { id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null }[],
-): Map<string, { nav: number | null; currency: string | null; as_of_date: string | null }> {
-  const out = new Map<string, { nav: number | null; currency: string | null; as_of_date: string | null }>();
+  approvedHistory: ({ id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null } & Flows)[],
+): Map<string, { nav: number | null; currency: string | null; as_of_date: string | null } & Flows> {
+  const out = new Map<string, { nav: number | null; currency: string | null; as_of_date: string | null } & Flows>();
   for (const c of current) {
     if (!c.as_of_date) continue;
     const key = holdingKey(c);
@@ -88,7 +112,13 @@ export function previousValuations<T extends { id: string; isin: string | null; 
       if (h.id === c.id || !h.as_of_date || h.as_of_date >= c.as_of_date || holdingKey(h) !== key) continue;
       if (!best || (best.as_of_date ?? "") < h.as_of_date) best = h;
     }
-    if (best) out.set(c.id, { nav: best.nav, currency: best.currency, as_of_date: best.as_of_date });
+    if (best) {
+      out.set(c.id, {
+        nav: best.nav, currency: best.currency, as_of_date: best.as_of_date,
+        contributions_cumulative: best.contributions_cumulative ?? null,
+        distributions_cumulative: best.distributions_cumulative ?? null,
+      });
+    }
   }
   return out;
 }

@@ -4,7 +4,7 @@ type T = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
 const FIXED = [
   "client_not_linked", "missing_nav", "missing_as_of_date", "missing_currency",
-  "as_of_date_in_future", "classification_unknown", "possible_structured_note",
+  "as_of_date_in_future", "classification_unknown", "possible_structured_note", "invested_carried_forward",
 ] as const;
 
 /** Readable label for a holdings_records flag, in the current language. */
