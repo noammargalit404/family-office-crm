@@ -89,6 +89,8 @@ export type ValueChange = {
   pct: number;
   /** Money added (+) or taken out (−) in between; null when it can't be told from the figures. */
   netFlow: number | null;
+  /** Units are known on one statement only, so the change may include units bought or sold. */
+  unitsOnOneSideOnly?: boolean;
 };
 
 type Flows = { contributions_cumulative?: number | null; distributions_cumulative?: number | null; quantity?: number | null };
@@ -113,6 +115,7 @@ export function valueChange(
     const gain = oldUnitsNow - previous.nav;
     return { previous: previous.nav, previousDate: previous.as_of_date, change: gain, pct: gain / previous.nav, netFlow: current.nav - oldUnitsNow };
   }
+  const oneSide = (qNow !== null) !== (qBefore !== null);
   const inNow = current.contributions_cumulative ?? null;
   const inBefore = previous.contributions_cumulative ?? null;
   let netFlow: number | null = null;
@@ -124,7 +127,10 @@ export function valueChange(
   }
   // Measured against what was there before plus any new money, so a big top-up doesn't inflate the %.
   const base = previous.nav + Math.max(0, netFlow ?? 0);
-  return { previous: previous.nav, previousDate: previous.as_of_date, change, pct: base > 0 ? change / base : 0, netFlow };
+  return {
+    previous: previous.nav, previousDate: previous.as_of_date, change, pct: base > 0 ? change / base : 0, netFlow,
+    ...(oneSide && netFlow === null ? { unitsOnOneSideOnly: true } : {}),
+  };
 }
 
 /** Key that identifies the same holding across files (matches the current_positions view). */
@@ -139,18 +145,26 @@ export function holdingKey(
 /** For each current holding, the latest earlier approved valuation of the same holding from the same source. */
 export function previousValuations<T extends { id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null }>(
   current: T[],
-  approvedHistory: ({ id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null } & Flows)[],
+  approvedHistory: ({ id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null; created_at?: string | null } & Flows)[],
   /** "Same holding" links (raw key → linked key), so a renamed holding still finds its previous value. */
   links?: Map<string, string>,
 ): Map<string, { nav: number | null; currency: string | null; as_of_date: string | null } & Flows> {
   const out = new Map<string, { nav: number | null; currency: string | null; as_of_date: string | null } & Flows>();
+  // A statement is "before" another when it is dated earlier, or has the same date and arrived earlier
+  // (an updated statement for the same day).
+  const order = (h: { as_of_date: string | null; created_at?: string | null }) => `${h.as_of_date ?? ""}|${h.created_at ?? ""}`;
+  const created = new Map(approvedHistory.map((h) => [h.id, h.created_at ?? null]));
   for (const c of current) {
     if (!c.as_of_date) continue;
     const key = holdingKey(c, links);
+    const mine = order({ as_of_date: c.as_of_date, created_at: created.get(c.id) ?? null });
     let best: (typeof approvedHistory)[number] | null = null;
     for (const h of approvedHistory) {
-      if (h.id === c.id || !h.as_of_date || h.as_of_date >= c.as_of_date || holdingKey(h, links) !== key) continue;
-      if (!best || (best.as_of_date ?? "") < h.as_of_date) best = h;
+      if (h.id === c.id || !h.as_of_date || holdingKey(h, links) !== key) continue;
+      const theirs = order(h);
+      const before = h.as_of_date < c.as_of_date || (h.as_of_date === c.as_of_date && !!h.created_at && !!created.get(c.id) && theirs < mine);
+      if (!before) continue;
+      if (!best || order(best) < theirs) best = h;
     }
     if (best) {
       out.set(c.id, {
