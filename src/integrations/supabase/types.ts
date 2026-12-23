@@ -266,11 +266,15 @@ export type Database = {
           isin: string | null
           nav: number | null
           notes: string[]
+          quantity: number | null
           raw_file_id: string | null
           source: Database["public"]["Enums"]["source_kind"]
           source_snippet: string | null
+          stated_gain: number | null
+          stated_return: number | null
           status: Database["public"]["Enums"]["record_status"]
           unfunded_commitment: number | null
+          unit_price: number | null
         }
         ComputedFields: never
         Insert: {
@@ -298,11 +302,15 @@ export type Database = {
           isin?: string | null
           nav?: number | null
           notes?: string[]
+          quantity?: number | null
           raw_file_id?: string | null
           source: Database["public"]["Enums"]["source_kind"]
           source_snippet?: string | null
+          stated_gain?: number | null
+          stated_return?: number | null
           status?: Database["public"]["Enums"]["record_status"]
           unfunded_commitment?: number | null
+          unit_price?: number | null
         }
         Update: {
           admin_id?: string | null
@@ -329,11 +337,15 @@ export type Database = {
           isin?: string | null
           nav?: number | null
           notes?: string[]
+          quantity?: number | null
           raw_file_id?: string | null
           source?: Database["public"]["Enums"]["source_kind"]
           source_snippet?: string | null
+          stated_gain?: number | null
+          stated_return?: number | null
           status?: Database["public"]["Enums"]["record_status"]
           unfunded_commitment?: number | null
+          unit_price?: number | null
         }
         Relationships: [
           {
@@ -493,9 +505,13 @@ export type Database = {
           lag_days: number | null
           nav: number | null
           not_in_latest_bank_file: boolean | null
+          quantity: number | null
           source: Database["public"]["Enums"]["source_kind"] | null
+          stated_gain: number | null
+          stated_return: number | null
           suppressed: boolean | null
           unfunded_commitment: number | null
+          unit_price: number | null
         }
         ComputedFields: never
         Relationships: [
