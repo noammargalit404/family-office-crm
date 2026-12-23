@@ -408,6 +408,7 @@ export const en = {
   "rep.bankFeed": "Bank feed",
   "rep.fundStatement": "Fund statement",
   "rep.sincePrev": "since {date}",
+  "rep.unitsOneSide": "may include units bought or sold",
   "rep.moneyAdded": "excl. {amount} added",
   "rep.moneyOut": "incl. {amount} paid out",
   "rep.asStated": "as stated in the statement",

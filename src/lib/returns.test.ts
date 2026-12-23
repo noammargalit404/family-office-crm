@@ -126,3 +126,22 @@ describe("holdingReturn", () => {
     expect(holdingReturn({ nav: 100, contributions_cumulative: null, distributions_cumulative: null })).toBeNull();
   });
 });
+
+describe("previousValuations for an updated statement on the same day", () => {
+  const cur = [{ id: "new", isin: null, fund_name: "בנק מזרחי טפחות בע\"מ", source: "fund_report", as_of_date: "2026-12-23" }];
+  const hist = [
+    { id: "old", isin: null, fund_name: "בנק מזרחי טפחות בע\"מ", source: "fund_report", as_of_date: "2026-12-23", nav: 139_500, currency: "ILS", created_at: "2026-12-23T21:12:00Z" },
+    { id: "new", isin: null, fund_name: "בנק מזרחי טפחות בע\"מ", source: "fund_report", as_of_date: "2026-12-23", nav: 158_000, currency: "ILS", created_at: "2026-12-23T21:46:00Z", quantity: 1000 },
+  ];
+  it("uses the earlier statement of the same day", () => {
+    expect(previousValuations(cur, hist).get("new")?.nav).toBe(139_500);
+  });
+  it("never uses a statement that arrived later", () => {
+    const cur2 = [{ ...cur[0]!, id: "old" }];
+    expect(previousValuations(cur2, hist).get("old")).toBeUndefined();
+  });
+  it("marks a change where units are known on one statement only", () => {
+    const c = valueChange({ nav: 158_000, currency: "ILS", quantity: 1000 }, { nav: 139_500, currency: "ILS", as_of_date: "2026-12-23", quantity: null })!;
+    expect(c.unitsOnOneSideOnly).toBe(true);
+  });
+});

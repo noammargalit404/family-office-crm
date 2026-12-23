@@ -409,6 +409,7 @@ export const he: Record<MessageKey, string> = {
   "rep.bankFeed": "ממשק הבנק",
   "rep.fundStatement": "דוח קרן",
   "rep.sincePrev": "מאז {date}",
+  "rep.unitsOneSide": "ייתכן שכולל יחידות שנקנו או נמכרו",
   "rep.moneyAdded": "בניכוי {amount} שהופקדו",
   "rep.moneyOut": "כולל {amount} שחולקו",
   "rep.asStated": "כפי שמופיע בדוח",
