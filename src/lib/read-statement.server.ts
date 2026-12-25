@@ -354,7 +354,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
       if (r.confidence < 0.8) flags.push(`low_confidence_${r.confidence.toFixed(2)}`);
       if (!r.currency) flags.push("missing_currency");
       if (entityId && r.nav !== null) {
-        const prev = await previousApproved(db, { entity_id: entityId, isin: r.isin, fund_name: r.fund_name });
+        const prev = await previousApproved(db, { entity_id: entityId, isin: r.isin, fund_name: r.fund_name, admin_id: r.admin_id });
         const j = jumpFlag(r.nav, r.currency, prev);
         if (j) flags.push(j);
       }

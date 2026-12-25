@@ -1,6 +1,7 @@
 // Earnings and return on invested capital for the client report.
 // Return on invested capital = (current value + cash received back - amount paid in) / amount paid in.
 // It is a simple, not annualised, measure: we don't have the dates of each payment, so no IRR.
+import { resolveAccounts } from "./client-match";
 import type { Totals } from "./holdings";
 
 export type FundReturn = {
@@ -142,10 +143,13 @@ export function holdingKey(
   return `${p.source ?? ""}|${links?.get(raw) ?? raw}`;
 }
 
-/** For each current holding, the latest earlier approved valuation of the same holding from the same source. */
-export function previousValuations<T extends { id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null }>(
+/**
+ * For each current holding, the latest earlier approved valuation of the same holding from the same source and
+ * the same account (two accounts holding the same security are never compared with each other).
+ */
+export function previousValuations<T extends { id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; admin_id?: string | null }>(
   current: T[],
-  approvedHistory: ({ id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null; created_at?: string | null } & Flows)[],
+  approvedHistory: ({ id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null; created_at?: string | null; admin_id?: string | null } & Flows)[],
   /** "Same holding" links (raw key → linked key), so a renamed holding still finds its previous value. */
   links?: Map<string, string>,
 ): Map<string, { nav: number | null; currency: string | null; as_of_date: string | null } & Flows> {
@@ -154,13 +158,16 @@ export function previousValuations<T extends { id: string; isin: string | null; 
   // (an updated statement for the same day).
   const order = (h: { as_of_date: string | null; created_at?: string | null }) => `${h.as_of_date ?? ""}|${h.created_at ?? ""}`;
   const created = new Map(approvedHistory.map((h) => [h.id, h.created_at ?? null]));
+  const known = new Set(approvedHistory.map((h) => h.id));
+  const all = [...approvedHistory, ...current.filter((c) => !known.has(c.id))];
+  const accounts = resolveAccounts(all, (r) => holdingKey(r, links));
   for (const c of current) {
     if (!c.as_of_date) continue;
     const key = holdingKey(c, links);
     const mine = order({ as_of_date: c.as_of_date, created_at: created.get(c.id) ?? null });
     let best: (typeof approvedHistory)[number] | null = null;
     for (const h of approvedHistory) {
-      if (h.id === c.id || !h.as_of_date || holdingKey(h, links) !== key) continue;
+      if (h.id === c.id || !h.as_of_date || holdingKey(h, links) !== key || accounts.get(h.id) !== accounts.get(c.id)) continue;
       const theirs = order(h);
       const before = h.as_of_date < c.as_of_date || (h.as_of_date === c.as_of_date && !!h.created_at && !!created.get(c.id) && theirs < mine);
       if (!before) continue;

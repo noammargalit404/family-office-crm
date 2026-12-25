@@ -18,7 +18,7 @@ import {
 import type { MessageKey } from "@/lib/i18n/en";
 import { linkMap } from "@/lib/holding-links";
 import { isCounted, isMissingFromBankFile } from "@/lib/positions";
-import { SECTIONS, buildReport, type ReportPosition, type SectionKey } from "@/lib/report";
+import { SECTIONS, buildReport, splitByAccount, type ReportPosition, type AccountReport, type ReportSection, type SectionKey } from "@/lib/report";
 import { holdingReturn, previousValuations, sumReturns, valueChange, type FundReturn, type ReturnBasis } from "@/lib/returns";
 
 export const Route = createFileRoute("/_app/reports/$clientId")({
@@ -37,6 +37,7 @@ type Options = {
   isin: boolean;
   source: boolean;
   glossary: boolean;
+  byAccount: boolean;
 };
 
 function ReportCrafter() {
@@ -57,7 +58,7 @@ function ReportCrafter() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("current_positions")
-        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, contributions_cumulative, distributions_cumulative, unfunded_commitment, suppressed, not_in_latest_bank_file, quantity, stated_gain, stated_return")
+        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, contributions_cumulative, distributions_cumulative, unfunded_commitment, suppressed, not_in_latest_bank_file, quantity, stated_gain, stated_return, admin_id, account_key")
         .eq("entity_id", clientId);
       if (error) throw error;
       return data;
@@ -68,7 +69,7 @@ function ReportCrafter() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("holdings_records")
-        .select("id, isin, fund_name, source, as_of_date, nav, currency, contributions_cumulative, distributions_cumulative, quantity, created_at")
+        .select("id, isin, fund_name, source, as_of_date, nav, currency, contributions_cumulative, distributions_cumulative, quantity, created_at, admin_id")
         .eq("entity_id", clientId).eq("status", "approved");
       if (error) throw error;
       return data;
@@ -92,7 +93,7 @@ function ReportCrafter() {
   const [note, setNote] = useState("");
   const [opt, setOpt] = useState<Options>({
     include: { bank: true, alternatives: true, notes: true },
-    allocation: true, earnings: true, changes: true, fundDetails: true, isin: false, source: false, glossary: true,
+    allocation: true, earnings: true, changes: true, fundDetails: true, isin: false, source: false, glossary: true, byAccount: true,
   });
 
   const rows: ReportPosition[] = useMemo(() => (positions.data ?? [])
@@ -102,12 +103,13 @@ function ReportCrafter() {
       asset_class: (p.effective_class ?? "unknown") as AssetClass, source: p.source ?? "manual", lag_days: p.lag_days,
       contributions_cumulative: p.contributions_cumulative, distributions_cumulative: p.distributions_cumulative,
       quantity: p.quantity, stated_gain: p.stated_gain, stated_return: p.stated_return,
-      unfunded_commitment: p.unfunded_commitment,
+      unfunded_commitment: p.unfunded_commitment, admin_id: p.admin_id, account_key: p.account_key ?? "",
     })), [positions.data]);
   const hidden = (positions.data ?? []).filter((p) => p.suppressed).length;
   const sold = (positions.data ?? []).filter((p) => isMissingFromBankFile(p)).length;
   const anyIsin = rows.some((p) => !!p.isin);
   const report = useMemo(() => buildReport(rows, opt.include), [rows, opt.include]);
+  const accounts = useMemo(() => splitByAccount(rows, opt.include), [rows, opt.include]);
   const previous = useMemo(() => previousValuations(rows, history.data ?? [], linkMap(links.data ?? [])), [rows, history.data, links.data]);
 
   if (client.isLoading || positions.isLoading) return <div className="p-8 text-sm text-muted-foreground">{t("common.loading")}</div>;
@@ -163,6 +165,7 @@ function ReportCrafter() {
         </div>
         <div className="space-y-2">
           <div className="text-xs font-medium text-muted-foreground">{t("rb.details")}</div>
+          {accounts.length > 1 && check("r-acct", t("rb.byAccount"), opt.byAccount, (v) => setOpt({ ...opt, byAccount: v }))}
           {check("r-alloc", t("rb.allocation"), opt.allocation, (v) => setOpt({ ...opt, allocation: v }))}
           {check("r-earn", t("rb.earnings"), opt.earnings, (v) => setOpt({ ...opt, earnings: v }))}
           {check("r-chg", t("rb.changes"), opt.changes, (v) => setOpt({ ...opt, changes: v }))}
@@ -192,6 +195,7 @@ function ReportCrafter() {
         note={note}
         opt={opt}
         report={report}
+        accounts={accounts}
         previous={previous}
         hidden={hidden}
         sold={sold}
@@ -211,12 +215,13 @@ type DocProps = {
   note: string;
   opt: Options;
   report: ReturnType<typeof buildReport>;
+  accounts: AccountReport[];
   previous: ReturnType<typeof previousValuations>;
   hidden: number;
   sold: number;
 };
 
-function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note, opt, report, previous, hidden, sold }: DocProps) {
+function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note, opt, report, accounts, previous, hidden, sold }: DocProps) {
   const { dir, locale } = LANGUAGES[lang];
   const r = (key: MessageKey, vars?: Vars) => translate(lang, key, vars);
   const n0 = (v: number | null) => (v === null ? "—" : v.toLocaleString(locale, { maximumFractionDigits: 0 }));
@@ -229,6 +234,9 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
   const date = (iso: string | null) => formatDate(lang, iso);
   const longDate = (iso: string) => formatLongDate(lang, iso);
   const totals = (tt: Totals) => iso(formatTotals(tt, locale, "?"));
+  const split = opt.byAccount && accounts.length > 1;
+  const accountName = (a: { label: string | null }) => (a.label ? r("rep.account", { account: iso(a.label) }) : r("rep.accountUnknown"));
+  const accountOf = new Map(accounts.map((a) => [a.key, accountName(a)]));
   const multiCurrency = Object.keys(report.totals).length > 1;
 
   // earnings: holdings that report the amount paid in
@@ -293,6 +301,122 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
   const th = "py-2 font-medium";
   const num = "whitespace-nowrap py-2 ps-3 text-end tabular-nums";
 
+  const renderSection = (s: ReportSection) => {
+    // Every investment shows invested → paid back → current value → gain / loss. Cash has no cost, so not for cash alone.
+    const investCols = opt.fundDetails && s.items.some((p) => p.asset_class !== "cash");
+    const unfundedCol = opt.fundDetails && s.items.some((p) => p.unfunded_commitment !== null);
+    const showChange = opt.changes && s.items.some((p) => previous.has(p.id));
+    // Without the invested columns, the return % still gets its own column.
+    const showRoic = !investCols && opt.earnings && s.items.some((p) => holdingReturn(p) !== null);
+    const cols = 2 + (investCols ? 2 : 0) + (unfundedCol ? 1 : 0) + (showChange ? 1 : 0) + (showRoic ? 1 : 0); // columns before the value
+    return (
+      <section key={s.key} className="mt-8">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-neutral-300 pb-1">
+          <H2>{r(`rep.section.${s.key}`)}</H2>
+          <span className="font-semibold tabular-nums">{totals(s.totals)}</span>
+        </div>
+        <p className="mt-1 text-xs text-neutral-500">
+          {r(`rep.section.${s.key}Desc` as MessageKey)}{" "}
+          {s.oldest && (s.oldest === s.newest
+            ? r("rep.valuedAsOf", { date: longDate(s.oldest) })
+            : r("rep.valuedRange", { from: longDate(s.oldest), to: longDate(s.newest!) }))}
+        </p>
+        <table className="mt-2 w-full border-collapse">
+          <thead>
+            <tr className="border-b border-neutral-300 text-xs text-neutral-500">
+              <th className={`${th} text-start`}>{r("rep.colHolding")}</th>
+              <th className={`${th} text-start`}>{r("rep.colAsOf")}</th>
+              {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colPaidIn")}</th>}
+              {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colDistributed")}</th>}
+              {unfundedCol && <th className={`${th} ps-3 text-end`}>{r("rep.colUnfunded")}</th>}
+              {showChange && <th className={`${th} ps-3 text-end`}>{r("rep.colChange")}</th>}
+              {showRoic && <th className={`${th} ps-3 text-end`}>{r("rep.colRoic")}</th>}
+              <th className={`${th} ps-3 text-end`}>{r(investCols ? "rep.colValueNow" : "rep.colValue")}</th>
+              {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colGain")}</th>}
+            </tr>
+          </thead>
+          {s.groups.map((g) => (
+            <tbody key={g.key} className="break-inside-avoid">
+              {s.groups.length > 1 && (
+                <tr className="border-b border-neutral-200 bg-neutral-50">
+                  <td colSpan={cols} className="px-1 py-1 text-xs font-semibold text-neutral-700">{r(`class.${g.key}`)}</td>
+                  <td className="whitespace-nowrap px-1 py-1 text-end text-xs font-semibold tabular-nums text-neutral-700">{totals(g.totals)}</td>
+                  {investCols && <td />}
+                </tr>
+              )}
+              {g.items.map((p) => {
+                const ch = valueChange(p, previous.get(p.id) ?? null);
+                const hr = holdingReturn(p);
+                const ret = hr?.ret ?? null;
+                const cash = p.asset_class === "cash";
+                const missingText = cash ? "—" : <span className="text-xs text-neutral-400">{r("rep.notProvided")}</span>;
+                return (
+                  <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
+                    <td className={`py-2 pe-2 ${s.groups.length > 1 ? "ps-3" : ""}`}>
+                      <div dir="auto">{p.fund_name ?? "—"}</div>
+                      {(opt.isin && p.isin) || opt.source ? (
+                        <div className="text-xs text-neutral-500">
+                          {[opt.isin ? p.isin : null, opt.source ? r(p.source === "sanapir" ? "rep.bankFeed" : "rep.fundStatement") : null]
+                            .filter(Boolean).join(" · ")}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td className="whitespace-nowrap py-2 pe-2">
+                      {date(p.as_of_date)}
+                      {p.lag_days !== null && p.lag_days > 7 && <div className="text-xs text-neutral-500">{r("rep.daysOld", { n: p.lag_days })}</div>}
+                    </td>
+                    {investCols && (
+                      <td className={num}>
+                        {p.contributions_cumulative !== null ? n0(p.contributions_cumulative)
+                          : ret ? <>{n0(ret.paidIn)}<div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-neutral-500">{r("rep.investedCalc")}</div></>
+                          : missingText}
+                      </td>
+                    )}
+                    {investCols && (
+                      <td className={num}>{p.distributions_cumulative !== null ? n0(p.distributions_cumulative) : missingText}</td>
+                    )}
+                    {unfundedCol && <td className={num}>{n0(p.unfunded_commitment)}</td>}
+                    {showChange && (
+                      <td className={num}>
+                        {ch ? (
+                          <>
+                            <span className={ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : ""}>{pct(ch.pct, true)}</span>
+                            <div className={`text-xs ${ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : "text-neutral-500"}`}>
+                              {money(ch.change, p.currency)}
+                            </div>
+                            {ch.previousDate && <div className="text-xs text-neutral-500">{r("rep.sincePrev", { date: date(ch.previousDate) })}</div>}
+                            {ch.unitsOnOneSideOnly && <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-amber-700">{r("rep.unitsOneSide")}</div>}
+                            {ch.netFlow !== null && ch.netFlow !== 0 && (
+                              <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-neutral-500">
+                                {r(ch.netFlow > 0 ? "rep.moneyAdded" : "rep.moneyOut", { amount: money(Math.abs(ch.netFlow), p.currency) })}
+                              </div>
+                            )}
+                          </>
+                        ) : "—"}
+                      </td>
+                    )}
+                    {showRoic && (
+                      <td className={`${num} ${ret ? (ret.gain < 0 ? "text-red-700" : "text-emerald-700") : ""}`}>
+                        {ret ? pct(ret.roic, true) : "—"}
+                      </td>
+                    )}
+                    <td className={num}>{money(p.nav, p.currency)}</td>
+                    {investCols && (
+                      <td className={`${num} ${ret ? (ret.gain < 0 ? "text-red-700" : "text-emerald-700") : ""}`}>
+                        {ret ? <>{iso(n0(ret.gain))}<div className="text-xs">{pct(ret.roic, true)}</div></> : "—"}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          ))}
+        </table>
+        {showChange && <p className="mt-1 text-[11px] text-neutral-500">{r("rep.changesNote")}</p>}
+      </section>
+    );
+  };
+
   return (
     <article dir={dir} lang={lang}
       className="mx-auto w-full max-w-[210mm] rounded-lg border bg-white p-10 text-[13px] leading-relaxed text-neutral-800 shadow-sm print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none">
@@ -336,6 +460,43 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
             <section className="mt-5 whitespace-pre-wrap rounded border border-neutral-200 bg-neutral-50 p-3" dir="auto">{note}</section>
           )}
 
+          {/* accounts */}
+          {split && (
+            <section className="mt-8 break-inside-avoid">
+              <H2>{r("rep.accounts")}</H2>
+              <table className="mt-2 w-full border-collapse">
+                <thead>
+                  <tr className="border-b border-neutral-300 text-xs text-neutral-500">
+                    <th className={`${th} text-start`}>{r("rep.colAccount")}</th>
+                    <th className={`${th} ps-3 text-end`}>{r("rep.holdingsCount")}</th>
+                    <th className={`${th} ps-3 text-end`}>{r("rep.colValue")}</th>
+                    {!multiCurrency && <th className={`${th} ps-3 text-end`}>{r("rep.colShare")}</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {accounts.map((a) => {
+                    const all = Object.values(report.totals)[0] ?? 0;
+                    const own = Object.values(a.report.totals)[0] ?? 0;
+                    return (
+                      <tr key={a.key || "none"} className="border-b border-neutral-200">
+                        <td className="py-2">{a.label ? iso(a.label) : r("rep.accountUnknown")}</td>
+                        <td className={num}>{a.report.holdings}</td>
+                        <td className={num}>{totals(a.report.totals)}</td>
+                        {!multiCurrency && <td className={num}>{all > 0 ? pct(own / all) : "—"}</td>}
+                      </tr>
+                    );
+                  })}
+                  <tr className="border-t-2 border-neutral-800 font-semibold">
+                    <td className="py-2">{r("rep.accountsTotal")}</td>
+                    <td className={num}>{report.holdings}</td>
+                    <td className={num}>{totals(report.totals)}</td>
+                    {!multiCurrency && <td />}
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+          )}
+
           {/* allocation */}
           {opt.allocation && report.allocation.length > 0 && (
             <section className="mt-8 break-inside-avoid">
@@ -371,122 +532,16 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
             </section>
           )}
 
-          {/* sections */}
-          {report.sections.map((s) => {
-            // Every investment shows invested → paid back → current value → gain / loss. Cash has no cost, so not for cash alone.
-            const investCols = opt.fundDetails && s.items.some((p) => p.asset_class !== "cash");
-            const unfundedCol = opt.fundDetails && s.items.some((p) => p.unfunded_commitment !== null);
-            const showChange = opt.changes && s.items.some((p) => previous.has(p.id));
-            // Without the invested columns, the return % still gets its own column.
-            const showRoic = !investCols && opt.earnings && s.items.some((p) => holdingReturn(p) !== null);
-            const cols = 2 + (investCols ? 2 : 0) + (unfundedCol ? 1 : 0) + (showChange ? 1 : 0) + (showRoic ? 1 : 0); // columns before the value
-            return (
-              <section key={s.key} className="mt-8">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-neutral-300 pb-1">
-                  <H2>{r(`rep.section.${s.key}`)}</H2>
-                  <span className="font-semibold tabular-nums">{totals(s.totals)}</span>
-                </div>
-                <p className="mt-1 text-xs text-neutral-500">
-                  {r(`rep.section.${s.key}Desc` as MessageKey)}{" "}
-                  {s.oldest && (s.oldest === s.newest
-                    ? r("rep.valuedAsOf", { date: longDate(s.oldest) })
-                    : r("rep.valuedRange", { from: longDate(s.oldest), to: longDate(s.newest!) }))}
-                </p>
-                <table className="mt-2 w-full border-collapse">
-                  <thead>
-                    <tr className="border-b border-neutral-300 text-xs text-neutral-500">
-                      <th className={`${th} text-start`}>{r("rep.colHolding")}</th>
-                      <th className={`${th} text-start`}>{r("rep.colAsOf")}</th>
-                      {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colPaidIn")}</th>}
-                      {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colDistributed")}</th>}
-                      {unfundedCol && <th className={`${th} ps-3 text-end`}>{r("rep.colUnfunded")}</th>}
-                      {showChange && <th className={`${th} ps-3 text-end`}>{r("rep.colChange")}</th>}
-                      {showRoic && <th className={`${th} ps-3 text-end`}>{r("rep.colRoic")}</th>}
-                      <th className={`${th} ps-3 text-end`}>{r(investCols ? "rep.colValueNow" : "rep.colValue")}</th>
-                      {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colGain")}</th>}
-                    </tr>
-                  </thead>
-                  {s.groups.map((g) => (
-                    <tbody key={g.key} className="break-inside-avoid">
-                      {s.groups.length > 1 && (
-                        <tr className="border-b border-neutral-200 bg-neutral-50">
-                          <td colSpan={cols} className="px-1 py-1 text-xs font-semibold text-neutral-700">{r(`class.${g.key}`)}</td>
-                          <td className="whitespace-nowrap px-1 py-1 text-end text-xs font-semibold tabular-nums text-neutral-700">{totals(g.totals)}</td>
-                          {investCols && <td />}
-                        </tr>
-                      )}
-                      {g.items.map((p) => {
-                        const ch = valueChange(p, previous.get(p.id) ?? null);
-                        const hr = holdingReturn(p);
-                        const ret = hr?.ret ?? null;
-                        const cash = p.asset_class === "cash";
-                        const missingText = cash ? "—" : <span className="text-xs text-neutral-400">{r("rep.notProvided")}</span>;
-                        return (
-                          <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
-                            <td className={`py-2 pe-2 ${s.groups.length > 1 ? "ps-3" : ""}`}>
-                              <div dir="auto">{p.fund_name ?? "—"}</div>
-                              {(opt.isin && p.isin) || opt.source ? (
-                                <div className="text-xs text-neutral-500">
-                                  {[opt.isin ? p.isin : null, opt.source ? r(p.source === "sanapir" ? "rep.bankFeed" : "rep.fundStatement") : null]
-                                    .filter(Boolean).join(" · ")}
-                                </div>
-                              ) : null}
-                            </td>
-                            <td className="whitespace-nowrap py-2 pe-2">
-                              {date(p.as_of_date)}
-                              {p.lag_days !== null && p.lag_days > 7 && <div className="text-xs text-neutral-500">{r("rep.daysOld", { n: p.lag_days })}</div>}
-                            </td>
-                            {investCols && (
-                              <td className={num}>
-                                {p.contributions_cumulative !== null ? n0(p.contributions_cumulative)
-                                  : ret ? <>{n0(ret.paidIn)}<div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-neutral-500">{r("rep.investedCalc")}</div></>
-                                  : missingText}
-                              </td>
-                            )}
-                            {investCols && (
-                              <td className={num}>{p.distributions_cumulative !== null ? n0(p.distributions_cumulative) : missingText}</td>
-                            )}
-                            {unfundedCol && <td className={num}>{n0(p.unfunded_commitment)}</td>}
-                            {showChange && (
-                              <td className={num}>
-                                {ch ? (
-                                  <>
-                                    <span className={ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : ""}>{pct(ch.pct, true)}</span>
-                                    <div className={`text-xs ${ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : "text-neutral-500"}`}>
-                                      {money(ch.change, p.currency)}
-                                    </div>
-                                    {ch.previousDate && <div className="text-xs text-neutral-500">{r("rep.sincePrev", { date: date(ch.previousDate) })}</div>}
-                                    {ch.unitsOnOneSideOnly && <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-amber-700">{r("rep.unitsOneSide")}</div>}
-                                    {ch.netFlow !== null && ch.netFlow !== 0 && (
-                                      <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-neutral-500">
-                                        {r(ch.netFlow > 0 ? "rep.moneyAdded" : "rep.moneyOut", { amount: money(Math.abs(ch.netFlow), p.currency) })}
-                                      </div>
-                                    )}
-                                  </>
-                                ) : "—"}
-                              </td>
-                            )}
-                            {showRoic && (
-                              <td className={`${num} ${ret ? (ret.gain < 0 ? "text-red-700" : "text-emerald-700") : ""}`}>
-                                {ret ? pct(ret.roic, true) : "—"}
-                              </td>
-                            )}
-                            <td className={num}>{money(p.nav, p.currency)}</td>
-                            {investCols && (
-                              <td className={`${num} ${ret ? (ret.gain < 0 ? "text-red-700" : "text-emerald-700") : ""}`}>
-                                {ret ? <>{iso(n0(ret.gain))}<div className="text-xs">{pct(ret.roic, true)}</div></> : "—"}
-                              </td>
-                            )}
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  ))}
-                </table>
-                {showChange && <p className="mt-1 text-[11px] text-neutral-500">{r("rep.changesNote")}</p>}
-              </section>
-            );
-          })}
+          {/* holdings: one block per account, or all together */}
+          {split ? accounts.map((a) => (
+            <section key={a.key || "none"} className="mt-10">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-md bg-neutral-800 px-3 py-2 text-white [print-color-adjust:exact]">
+                <h2 className="text-base font-semibold">{accountName(a)}</h2>
+                <span className="font-semibold tabular-nums">{totals(a.report.totals)}</span>
+              </div>
+              <div className="-mt-3">{a.report.sections.map(renderSection)}</div>
+            </section>
+          )) : report.sections.map(renderSection)}
 
           {/* earnings and return on invested capital */}
           {opt.earnings && (
@@ -515,7 +570,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                         <td className="py-2 pe-2">
                           <div dir="auto">{p.fund_name ?? "—"}</div>
                           <div className="text-xs text-neutral-500">
-                            {r(`class.${p.asset_class}`)}{basis === "stated" ? ` · ${r("rep.asStated")}` : ""}
+                            {r(`class.${p.asset_class}`)}{split ? ` · ${accountOf.get(p.account_key ?? "") ?? ""}` : ""}{basis === "stated" ? ` · ${r("rep.asStated")}` : ""}
                           </div>
                           {/* bar: length = size of the return, green above zero, red below */}
                           <div className="mt-1 h-1.5 w-full max-w-40 rounded bg-neutral-100" aria-hidden>

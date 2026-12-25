@@ -17,6 +17,9 @@ export type ReportPosition = {
   contributions_cumulative: number | null;
   distributions_cumulative: number | null;
   unfunded_commitment: number | null;
+  /** Account: key for grouping ("" when unknown) and number as printed. */
+  account_key?: string;
+  admin_id?: string | null;
   /** As printed on the statement (optional: older callers don't pass them). */
   quantity?: number | null;
   stated_gain?: number | null;
@@ -67,4 +70,20 @@ export function buildReport(positions: ReportPosition[], include: Record<Section
     })
     .filter((s) => s.items.length > 0);
   return { sections, totals: sum(used), allocation: groupHoldings(used).groups, holdings: used.length };
+}
+
+export type AccountReport = { key: string; /** As printed; null when no account number is known. */ label: string | null; report: Report };
+
+/** The same report split by account, biggest first; holdings without an account number come last. */
+export function splitByAccount(positions: ReportPosition[], include: Record<SectionKey, boolean>): AccountReport[] {
+  const groups = new Map<string, ReportPosition[]>();
+  for (const p of positions) {
+    const k = p.account_key ?? "";
+    groups.set(k, [...(groups.get(k) ?? []), p]);
+  }
+  const size = (r: Report) => Math.max(0, ...Object.values(r.totals));
+  return [...groups]
+    .map(([key, items]) => ({ key, label: key ? (items.find((p) => p.admin_id)?.admin_id?.trim() ?? key) : null, report: buildReport(items, include) }))
+    .filter((a) => a.report.holdings > 0)
+    .sort((a, b) => Number(a.key === "") - Number(b.key === "") || size(b.report) - size(a.report));
 }
