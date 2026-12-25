@@ -5,10 +5,11 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 
 import type { AssetClass } from "./extraction";
+import { accountKey, accountScope, notAccountScope } from "./client-match";
 import { differentScope, linkScope, rawHoldingKey } from "./holding-links";
 import { normalizeName } from "./names";
 import { recomputeFlags, approvalBlockers } from "./review-rules";
-import { valueScope } from "./review-scope";
+import { investedScope, valueScope } from "./review-scope";
 import { previousApproved } from "./previous-value";
 
 type Stage = Database["public"]["Enums"]["correction_stage"];
@@ -21,6 +22,8 @@ export type QueueRecord = {
   entity_id: string | null;
   fund_name: string | null;
   isin: string | null;
+  /** The client's account number, as printed. */
+  admin_id: string | null;
   currency: string | null;
   as_of_date: string | null;
   nav: number | null;
@@ -66,44 +69,121 @@ async function saveRecord(r: QueueRecord, patch: Partial<QueueRecord>, note?: st
 
 // ---------------- client matching ----------------
 
-/** Confirms that this name means this client: remembered for every future file. */
+/** Takes a remembered decision out of use, if there is one. */
+async function retireCorrection(stage: Stage, scope: string) {
+  fail((await supabase.from("corrections").update({ status: "revoked" })
+    .eq("stage", stage).eq("scope_key", scope).eq("status", "active")).error);
+}
+
+/** Same name and same account on the statement: safe to treat as the same person. */
+function samePerson(a: QueueRecord, b: QueueRecord): boolean {
+  return !!a.investor_name && !!b.investor_name
+    && normalizeName(a.investor_name).exactKey === normalizeName(b.investor_name).exactKey
+    && accountKey(a.admin_id) === accountKey(b.admin_id);
+}
+
+/** Amounts ops typed earlier for this client's holding, used when the file states none. */
+async function rememberedAmounts(r: QueueRecord): Promise<Partial<QueueRecord>> {
+  const patch: Partial<QueueRecord> = {};
+  for (const field of ["contributions_cumulative", "distributions_cumulative"] as const) {
+    const scope = investedScope(r, field);
+    if (!scope || r[field] !== null) continue;
+    const { data, error } = await supabase.from("corrections").select("original_value, corrected_value")
+      .eq("stage", "extraction").eq("scope_key", scope).eq("status", "active").maybeSingle();
+    fail(error);
+    if (data && data.original_value === null && data.corrected_value !== null) patch[field] = Number(data.corrected_value);
+  }
+  if (Object.keys(patch).length) patch.flags = [...new Set([...r.flags, "invested_carried_forward"])];
+  return patch;
+}
+
+/**
+ * Confirms that this name and account belong to this client: remembered for every future file.
+ * Other waiting holdings are linked only when both the name and the account number match.
+ */
 export async function linkClient(r: QueueRecord, entityId: string) {
   if (!r.investor_name) throw new Error("This holding has no investor name to match");
   const key = normalizeName(r.investor_name).exactKey;
   const existing = await supabase.from("entity_aliases").select("id, status").eq("entity_id", entityId).eq("alias_key", key).maybeSingle();
   fail(existing.error);
+  const nameKnown = existing.data?.status === "confirmed";
   if (existing.data) {
-    fail((await supabase.from("entity_aliases").update({ status: "confirmed" }).eq("id", existing.data.id)).error);
+    if (!nameKnown) fail((await supabase.from("entity_aliases").update({ status: "confirmed" }).eq("id", existing.data.id)).error);
   } else {
     fail((await supabase.from("entity_aliases").insert({
       entity_id: entityId, alias_raw: r.investor_name, alias_key: key, status: "confirmed", source: r.source,
     })).error);
   }
-  await recordCorrection("entity_match", key, null, entityId, `"${r.investor_name}" is this client`);
+  // Two clients can share a name, so an already known name is not recorded again (it would replace the other client's).
+  if (!nameKnown) await recordCorrection("entity_match", key, null, entityId, `"${r.investor_name}" is this client`);
+  const account = accountKey(r.admin_id);
+  if (account) {
+    await retireCorrection("entity_match", notAccountScope(account, entityId));
+    await recordCorrection("entity_match", accountScope(account), null, entityId, `"${r.investor_name}", account ${r.admin_id ?? ""} is this client`);
+  }
 
-  // Every unapproved holding with the same name is linked too.
   const { data: same, error } = await supabase.from("holdings_records")
-    .select("id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status")
+    .select(RECORD_COLUMNS)
     .is("entity_id", null).in("status", ["pending_ops_review", "flagged"]).not("investor_name", "is", null);
   fail(error);
   for (const s of (same ?? []) as QueueRecord[]) {
-    if (s.id === r.id || normalizeName(s.investor_name!).exactKey === key) {
-      await saveRecord(s, { entity_id: entityId }, "client matched by ops");
-    }
+    if (s.id !== r.id && !samePerson(s, r)) continue;
+    const amounts = await rememberedAmounts({ ...s, entity_id: entityId });
+    await saveRecord(s, { ...amounts, entity_id: entityId }, "client matched by ops");
   }
 }
 
-/** Remembers that this name is NOT this client, so it is never suggested again. */
+/**
+ * "Not this client". When the statement has an account number, only that account is ruled out: the client
+ * keeps its own name (another person can have the same one). Otherwise the name is ruled out.
+ */
 export async function rejectSuggestion(r: QueueRecord, entityId: string) {
   if (!r.investor_name) return;
   const key = normalizeName(r.investor_name).exactKey;
-  const existing = await supabase.from("entity_aliases").select("id").eq("entity_id", entityId).eq("alias_key", key).maybeSingle();
+  const existing = await supabase.from("entity_aliases").select("id, status").eq("entity_id", entityId).eq("alias_key", key).maybeSingle();
   fail(existing.error);
+  const account = accountKey(r.admin_id);
+  if (existing.data?.status === "confirmed") {
+    if (!account) throw new Error("This is one of the client's own names, and the statement has no account number to tell them apart");
+    await recordCorrection("entity_match", notAccountScope(account, entityId), entityId, null, `"${r.investor_name}", account ${r.admin_id ?? ""} is not this client`);
+    return;
+  }
   if (existing.data) fail((await supabase.from("entity_aliases").update({ status: "rejected" }).eq("id", existing.data.id)).error);
   else fail((await supabase.from("entity_aliases").insert({
     entity_id: entityId, alias_raw: r.investor_name, alias_key: key, status: "rejected", source: r.source,
   })).error);
   await recordCorrection("entity_match", `${key}|not:${entityId}`, entityId, null, `"${r.investor_name}" is not this client`);
+}
+
+/**
+ * Takes a wrong match back: the waiting holdings with this name and account leave the client, and the
+ * account is remembered as not theirs. Amounts copied from that client are cleared.
+ */
+export async function unlinkClient(r: QueueRecord) {
+  const entityId = r.entity_id;
+  if (!entityId) return;
+  const account = accountKey(r.admin_id);
+  if (account) {
+    const { data, error } = await supabase.from("corrections").select("corrected_value")
+      .eq("stage", "entity_match").eq("scope_key", accountScope(account)).eq("status", "active").maybeSingle();
+    fail(error);
+    if (data?.corrected_value === entityId) await retireCorrection("entity_match", accountScope(account));
+    await recordCorrection("entity_match", notAccountScope(account, entityId), entityId, null, `"${r.investor_name ?? ""}", account ${r.admin_id ?? ""} is not this client`);
+  }
+  const { data: waiting, error: wErr } = await supabase.from("holdings_records").select(RECORD_COLUMNS)
+    .eq("entity_id", entityId).in("status", ["pending_ops_review", "flagged"]);
+  fail(wErr);
+  for (const s of (waiting ?? []) as QueueRecord[]) {
+    if (s.id !== r.id && !samePerson(s, r)) continue;
+    const copied = s.flags.includes("invested_carried_forward");
+    await saveRecord(s, {
+      entity_id: null,
+      ...(copied ? {
+        contributions_cumulative: null, distributions_cumulative: null,
+        flags: s.flags.filter((f) => f !== "invested_carried_forward"),
+      } : {}),
+    }, `client match undone by ops (${stamp()})`);
+  }
 }
 
 export async function createClientAndLink(r: QueueRecord, displayName: string, type: EntityType) {
@@ -129,7 +209,9 @@ export async function setValue(r: QueueRecord, nav: number | null) {
 export async function setInvested(r: QueueRecord, amount: number | null) {
   if (amount !== null && amount < 0) throw new Error("The amount invested can't be negative");
   if (amount === r.contributions_cumulative) return;
-  await recordCorrection("extraction", valueScope(r, "contributions_cumulative"), r.contributions_cumulative, amount, `amount invested fixed on "${r.fund_name ?? ""}"`);
+  const scope = investedScope(r, "contributions_cumulative");
+  if (!scope) throw new Error("Match the client first: this amount is remembered per client");
+  await recordCorrection("extraction", scope, r.contributions_cumulative, amount, `amount invested fixed on "${r.fund_name ?? ""}"`);
   await saveRecord(r, { contributions_cumulative: amount }, `amount invested changed by ops (${r.contributions_cumulative ?? "empty"} → ${amount ?? "empty"})`);
 }
 
@@ -137,7 +219,9 @@ export async function setInvested(r: QueueRecord, amount: number | null) {
 export async function setPaidBack(r: QueueRecord, amount: number | null) {
   if (amount !== null && amount < 0) throw new Error("The amount paid back can't be negative");
   if (amount === r.distributions_cumulative) return;
-  await recordCorrection("extraction", valueScope(r, "distributions_cumulative"), r.distributions_cumulative, amount, `amount paid back fixed on "${r.fund_name ?? ""}"`);
+  const scope = investedScope(r, "distributions_cumulative");
+  if (!scope) throw new Error("Match the client first: this amount is remembered per client");
+  await recordCorrection("extraction", scope, r.distributions_cumulative, amount, `amount paid back fixed on "${r.fund_name ?? ""}"`);
   await saveRecord(r, { distributions_cumulative: amount }, `amount paid back changed by ops (${r.distributions_cumulative ?? "empty"} → ${amount ?? "empty"})`);
 }
 
@@ -180,7 +264,7 @@ export async function setAssetClass(r: QueueRecord, cls: AssetClass) {
     fail((await supabase.from("asset_master").upsert({ isin: r.isin, name: r.fund_name, asset_class: cls, locked: true })).error);
     await recordCorrection("classification", r.isin, r.extracted_asset_class ?? r.asset_class, cls, `type locked for "${r.fund_name ?? r.isin}"`);
     const { data, error } = await supabase.from("holdings_records")
-      .select("id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status")
+      .select("id, source, investor_name, entity_id, fund_name, isin, admin_id, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status")
       .eq("isin", r.isin).in("status", ["pending_ops_review", "flagged"]);
     fail(error);
     for (const s of (data ?? []) as QueueRecord[]) await saveRecord(s, { asset_class: cls }, `type set to ${cls} by ops`);
@@ -190,7 +274,7 @@ export async function setAssetClass(r: QueueRecord, cls: AssetClass) {
     if (key) {
       await recordCorrection("classification", key, r.extracted_asset_class ?? r.asset_class, cls, `type remembered for "${r.fund_name ?? key}"`);
       const { data, error } = await supabase.from("holdings_records")
-        .select("id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status")
+        .select("id, source, investor_name, entity_id, fund_name, isin, admin_id, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status")
         .is("isin", null).ilike("fund_name", r.fund_name ?? "").in("status", ["pending_ops_review", "flagged"]);
       fail(error);
       const same = ((data ?? []) as QueueRecord[]).filter((s) => rawHoldingKey(s) === key);
@@ -228,7 +312,7 @@ export async function toggleFlagged(r: QueueRecord) {
 // ---------------- undo ----------------
 
 const RECORD_COLUMNS =
-  "id, source, investor_name, entity_id, fund_name, isin, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status";
+  "id, source, investor_name, entity_id, fund_name, isin, admin_id, currency, as_of_date, nav, extracted_nav, contributions_cumulative, distributions_cumulative, asset_class, extracted_asset_class, flags, notes, status";
 
 const stamp = () => new Date().toISOString().slice(0, 16).replace("T", " ");
 
@@ -277,6 +361,7 @@ export type CorrectionRow = {
  */
 export type RevokeEffect =
   | { kind: "notApplied" } | { kind: "suggestAgain" } | { kind: "unlinked"; waiting: number } | { kind: "lockReleased" }
+  | { kind: "accountUnlinked"; waiting: number }
   | { kind: "holdingUnlinked" } | { kind: "holdingSuggestAgain" };
 
 /** Thrown when someone tries to unlink a client's own (canonical) name. */
@@ -295,6 +380,19 @@ export async function revokeCorrection(c: CorrectionRow): Promise<RevokeEffect> 
       fail((await supabase.from("entity_aliases").update({ status: "revoked" })
         .eq("alias_key", key).eq("entity_id", entityId).eq("status", "rejected")).error);
       effect = { kind: "suggestAgain" };
+    } else if (c.corrected_value && c.scope_key.startsWith("account:")) {
+      const entityId = c.corrected_value;
+      const account = c.scope_key.slice("account:".length);
+      const { data: waiting, error } = await supabase.from("holdings_records").select(RECORD_COLUMNS)
+        .eq("entity_id", entityId).in("status", ["pending_ops_review", "flagged"]);
+      fail(error);
+      let unlinked = 0;
+      for (const r of (waiting ?? []) as QueueRecord[]) {
+        if (accountKey(r.admin_id) !== account) continue;
+        await saveRecord(r, { entity_id: null }, `client match undone by ops (${stamp()})`);
+        unlinked++;
+      }
+      effect = { kind: "accountUnlinked", waiting: unlinked };
     } else if (c.corrected_value) {
       const entityId = c.corrected_value;
       const key = c.scope_key;

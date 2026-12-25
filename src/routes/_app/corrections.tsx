@@ -22,6 +22,7 @@ const STATUSES = ["active", "superseded", "revoked"];
 
 function effectText(e: RevokeEffect, t: (k: MessageKey, v?: Record<string, string | number>) => string): string {
   if (e.kind === "unlinked") return e.waiting ? t("corr.effect.unlinkedWaiting", { n: e.waiting }) : t("corr.effect.unlinked");
+  if (e.kind === "accountUnlinked") return t("corr.effect.accountUnlinked", { n: e.waiting });
   return t(`corr.effect.${e.kind}`);
 }
 

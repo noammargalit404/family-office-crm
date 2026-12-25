@@ -16,6 +16,8 @@ const STRUCTURED_NOTE_WORDS = /barrier|autocall|auto-call|reverse convertible|(e
 
 /** Flags that depend on the record's current values; recomputed after every edit. Others are kept. */
 const RECOMPUTED = /^(client_not_linked|missing_nav|missing_as_of_date|missing_currency|stale_\d+d|as_of_date_in_future|classification_unknown|possible_structured_note)$/;
+/** Set by the reader when the name alone isn't enough; gone once a client is matched. */
+const MATCH = /^(same_name_clients|new_account_for_name)$/;
 const JUMP = /^nav_jump_[+-]?\d+pct$/;
 
 /** A move larger than this (as a fraction) from the last approved value is flagged. */
@@ -41,7 +43,7 @@ export function jumpFlag(
 export function recomputeFlags(
   r: ReviewRecord, today = new Date(), previous?: { nav: number; currency: string | null } | null,
 ): string[] {
-  const kept = r.flags.filter((f) => !RECOMPUTED.test(f) && (previous === undefined || !JUMP.test(f)));
+  const kept = r.flags.filter((f) => !RECOMPUTED.test(f) && !(r.entity_id && MATCH.test(f)) && (previous === undefined || !JUMP.test(f)));
   const flags: string[] = [];
   if (!r.entity_id) flags.push("client_not_linked");
   if (r.nav === null) flags.push("missing_nav");

@@ -8,7 +8,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { isCounted } from "@/lib/positions";
 import { supabase } from "@/integrations/supabase/client";
 import { formatTotals, type Totals } from "@/lib/holdings";
+import { shortAccount } from "@/lib/client-match";
 import { LANGUAGES, useI18n, ltr } from "@/lib/i18n";
+import { normalizeName } from "@/lib/names";
+import { useClientAccounts } from "@/lib/use-client-accounts";
 
 export const Route = createFileRoute("/_app/reports/")({
   head: () => ({ meta: [{ title: "Reports | Family Office CRM" }] }),
@@ -20,6 +23,7 @@ type Summary = { id: string; name: string; holdings: number; totals: Totals; old
 function ReportsPage() {
   const { t, lang, date } = useI18n();
   const locale = LANGUAGES[lang].locale;
+  const accounts = useClientAccounts();
   const data = useQuery({
     queryKey: ["reports", "summary"],
     queryFn: async () => {
@@ -45,6 +49,11 @@ function ReportsPage() {
       return [...by.values()];
     },
   });
+
+  const sharesName = (s: Summary) => {
+    const key = normalizeName(s.name).exactKey;
+    return (data.data ?? []).some((o) => o.id !== s.id && normalizeName(o.name).exactKey === key);
+  };
 
   return (
     <PagePlaceholder
@@ -72,7 +81,16 @@ function ReportsPage() {
             <TableBody>
               {data.data!.map((s) => (
                 <TableRow key={s.id}>
-                  <TableCell className="font-medium" dir="auto">{s.name}</TableCell>
+                  <TableCell className="font-medium">
+                    <div dir="auto">{s.name}</div>
+                    {sharesName(s) && (
+                      <div className="text-xs font-normal text-muted-foreground">
+                        {accounts.data?.get(s.id)?.length
+                          ? t("clients.sameNameAccounts", { accounts: accounts.data.get(s.id)!.map((a) => ltr(shortAccount(a))).join(", ") })
+                          : t("clients.sameNameNoAccount")}
+                      </div>
+                    )}
+                  </TableCell>
                   <TableCell className="text-end tabular-nums">{s.holdings}</TableCell>
                   <TableCell className="tabular-nums">{s.holdings ? ltr(formatTotals(s.totals, locale)) : "—"}</TableCell>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground">

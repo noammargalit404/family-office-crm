@@ -291,7 +291,7 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
 
   const H2 = ({ children }: { children: ReactNode }) => <h2 className="text-base font-semibold text-neutral-900">{children}</h2>;
   const th = "py-2 font-medium";
-  const num = "whitespace-nowrap py-2 text-end tabular-nums";
+  const num = "whitespace-nowrap py-2 ps-3 text-end tabular-nums";
 
   return (
     <article dir={dir} lang={lang}
@@ -373,11 +373,13 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
 
           {/* sections */}
           {report.sections.map((s) => {
-            const fundCols = opt.fundDetails && s.key === "alternatives" &&
-              s.items.some((p) => p.contributions_cumulative !== null || p.distributions_cumulative !== null || p.unfunded_commitment !== null);
+            // Every investment shows invested → paid back → current value → gain / loss. Cash has no cost, so not for cash alone.
+            const investCols = opt.fundDetails && s.items.some((p) => p.asset_class !== "cash");
+            const unfundedCol = opt.fundDetails && s.items.some((p) => p.unfunded_commitment !== null);
             const showChange = opt.changes && s.items.some((p) => previous.has(p.id));
-            const showRoic = opt.earnings && s.items.some((p) => holdingReturn(p) !== null);
-            const cols = 2 + (fundCols ? 3 : 0) + (showChange ? 1 : 0) + (showRoic ? 1 : 0);
+            // Without the invested columns, the return % still gets its own column.
+            const showRoic = !investCols && opt.earnings && s.items.some((p) => holdingReturn(p) !== null);
+            const cols = 2 + (investCols ? 2 : 0) + (unfundedCol ? 1 : 0) + (showChange ? 1 : 0) + (showRoic ? 1 : 0); // columns before the value
             return (
               <section key={s.key} className="mt-8">
                 <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-neutral-300 pb-1">
@@ -395,12 +397,13 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                     <tr className="border-b border-neutral-300 text-xs text-neutral-500">
                       <th className={`${th} text-start`}>{r("rep.colHolding")}</th>
                       <th className={`${th} text-start`}>{r("rep.colAsOf")}</th>
-                      {fundCols && <th className={`${th} text-end`}>{r("rep.colPaidIn")}</th>}
-                      {fundCols && <th className={`${th} text-end`}>{r("rep.colDistributed")}</th>}
-                      {fundCols && <th className={`${th} text-end`}>{r("rep.colUnfunded")}</th>}
-                      {showChange && <th className={`${th} text-end`}>{r("rep.colChange")}</th>}
-                      {showRoic && <th className={`${th} text-end`}>{r("rep.colRoic")}</th>}
-                      <th className={`${th} text-end`}>{r("rep.colValue")}</th>
+                      {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colPaidIn")}</th>}
+                      {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colDistributed")}</th>}
+                      {unfundedCol && <th className={`${th} ps-3 text-end`}>{r("rep.colUnfunded")}</th>}
+                      {showChange && <th className={`${th} ps-3 text-end`}>{r("rep.colChange")}</th>}
+                      {showRoic && <th className={`${th} ps-3 text-end`}>{r("rep.colRoic")}</th>}
+                      <th className={`${th} ps-3 text-end`}>{r(investCols ? "rep.colValueNow" : "rep.colValue")}</th>
+                      {investCols && <th className={`${th} ps-3 text-end`}>{r("rep.colGain")}</th>}
                     </tr>
                   </thead>
                   {s.groups.map((g) => (
@@ -409,11 +412,15 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                         <tr className="border-b border-neutral-200 bg-neutral-50">
                           <td colSpan={cols} className="px-1 py-1 text-xs font-semibold text-neutral-700">{r(`class.${g.key}`)}</td>
                           <td className="whitespace-nowrap px-1 py-1 text-end text-xs font-semibold tabular-nums text-neutral-700">{totals(g.totals)}</td>
+                          {investCols && <td />}
                         </tr>
                       )}
                       {g.items.map((p) => {
                         const ch = valueChange(p, previous.get(p.id) ?? null);
-                        const ret = showRoic ? (holdingReturn(p)?.ret ?? null) : null;
+                        const hr = holdingReturn(p);
+                        const ret = hr?.ret ?? null;
+                        const cash = p.asset_class === "cash";
+                        const missingText = cash ? "—" : <span className="text-xs text-neutral-400">{r("rep.notProvided")}</span>;
                         return (
                           <tr key={p.id} className="break-inside-avoid border-b border-neutral-200 align-top">
                             <td className={`py-2 pe-2 ${s.groups.length > 1 ? "ps-3" : ""}`}>
@@ -429,9 +436,17 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                               {date(p.as_of_date)}
                               {p.lag_days !== null && p.lag_days > 7 && <div className="text-xs text-neutral-500">{r("rep.daysOld", { n: p.lag_days })}</div>}
                             </td>
-                            {fundCols && <td className={num}>{n0(p.contributions_cumulative)}</td>}
-                            {fundCols && <td className={num}>{n0(p.distributions_cumulative)}</td>}
-                            {fundCols && <td className={num}>{n0(p.unfunded_commitment)}</td>}
+                            {investCols && (
+                              <td className={num}>
+                                {p.contributions_cumulative !== null ? n0(p.contributions_cumulative)
+                                  : ret ? <>{n0(ret.paidIn)}<div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-neutral-500">{r("rep.investedCalc")}</div></>
+                                  : missingText}
+                              </td>
+                            )}
+                            {investCols && (
+                              <td className={num}>{p.distributions_cumulative !== null ? n0(p.distributions_cumulative) : missingText}</td>
+                            )}
+                            {unfundedCol && <td className={num}>{n0(p.unfunded_commitment)}</td>}
                             {showChange && (
                               <td className={num}>
                                 {ch ? (
@@ -441,9 +456,9 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                                       {money(ch.change, p.currency)}
                                     </div>
                                     {ch.previousDate && <div className="text-xs text-neutral-500">{r("rep.sincePrev", { date: date(ch.previousDate) })}</div>}
-                                    {ch.unitsOnOneSideOnly && <div className="text-xs text-amber-700">{r("rep.unitsOneSide")}</div>}
+                                    {ch.unitsOnOneSideOnly && <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-amber-700">{r("rep.unitsOneSide")}</div>}
                                     {ch.netFlow !== null && ch.netFlow !== 0 && (
-                                      <div className="text-xs text-neutral-500">
+                                      <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-neutral-500">
                                         {r(ch.netFlow > 0 ? "rep.moneyAdded" : "rep.moneyOut", { amount: money(Math.abs(ch.netFlow), p.currency) })}
                                       </div>
                                     )}
@@ -457,6 +472,11 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                               </td>
                             )}
                             <td className={num}>{money(p.nav, p.currency)}</td>
+                            {investCols && (
+                              <td className={`${num} ${ret ? (ret.gain < 0 ? "text-red-700" : "text-emerald-700") : ""}`}>
+                                {ret ? <>{iso(n0(ret.gain))}<div className="text-xs">{pct(ret.roic, true)}</div></> : "—"}
+                              </td>
+                            )}
                           </tr>
                         );
                       })}

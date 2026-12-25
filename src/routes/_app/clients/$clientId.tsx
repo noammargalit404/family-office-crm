@@ -10,8 +10,9 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
-import { useI18n } from "@/lib/i18n";
+import { ltr, useI18n } from "@/lib/i18n";
 import { normalizeName } from "@/lib/names";
+import { useClientAccounts } from "@/lib/use-client-accounts";
 
 export const Route = createFileRoute("/_app/clients/$clientId")({
   head: () => ({ meta: [{ title: "Client | Family Office CRM" }] }),
@@ -22,6 +23,7 @@ function ClientDetailPage() {
   const { clientId } = Route.useParams();
   const { canWrite } = useAuth();
   const { t, date } = useI18n();
+  const accounts = useClientAccounts().data?.get(clientId) ?? [];
 
   const client = useQuery({
     queryKey: ["entity", clientId],
@@ -57,6 +59,12 @@ function ClientDetailPage() {
       <p className="mt-1 text-sm text-muted-foreground">
         {t("client.added", { type: t(`entity.${c.type}`), date: date(c.created_at) })}
       </p>
+      {accounts.length > 0 && (
+        <p className="mt-1 text-sm text-muted-foreground">{t("client.accounts", { accounts: accounts.map((a) => ltr(a)).join(", ") })}</p>
+      )}
+      {accounts.length > 1 && (
+        <p className="mt-1 text-xs text-muted-foreground">{t("client.manyAccounts")}</p>
+      )}
 
       <ClientHoldings clientId={c.id} />
 
