@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { PagePlaceholder } from "@/components/page-placeholder";
 import { ReviewPanel, type PanelRecord } from "@/components/review-panel";
+import { TotalCheck } from "@/components/total-check";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -78,6 +79,26 @@ function ReviewPage() {
     },
   });
 
+  // A holding opened from the total check may not be in the lists loaded above.
+  const listed = [...(records.data ?? []), ...(done.data ?? [])];
+  const single = useQuery({
+    queryKey: ["holdings_records", "one", openId],
+    enabled: !!openId && !listed.some((r) => r.id === openId),
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("holdings_records")
+        .select(
+          "id, source, investor_name, entity_id, fund_name, isin, admin_id, currency, as_of_date, nav, extracted_nav, unfunded_commitment, " +
+            "contributions_cumulative, distributions_cumulative, " +
+            "asset_class, extracted_asset_class, confidence, flags, notes, source_snippet, status, created_at, " +
+            "entities(display_name), raw_files(filename)",
+        )
+        .eq("id", openId!).single();
+      if (error) throw error;
+      return data as unknown as PanelRecord & { created_at: string };
+    },
+  });
+
   const all = records.data ?? [];
   const approvedRows = (done.data ?? []).filter((r) => r.status === "approved");
   const rejectedRows = (done.data ?? []).filter((r) => r.status === "rejected");
@@ -92,7 +113,7 @@ function ReviewPage() {
           .some((v) => v?.toLowerCase().includes(q)))
       : base;
   }, [all, ready, attention, approvedRows, rejectedRows, filter, search]);
-  const open = [...all, ...(done.data ?? [])].find((r) => r.id === openId) ?? null;
+  const open = listed.find((r) => r.id === openId) ?? (single.data?.id === openId ? single.data : null) ?? null;
 
   async function approveAllReady() {
     let done = 0;
@@ -123,6 +144,7 @@ function ReviewPage() {
       title={t("review.title")}
       description={t("review.desc")}
     >
+      <TotalCheck onOpen={setOpenId} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {tab("attention", t("review.tabAttention", { n: attention.length }))}
         {tab("ready", t("review.tabReady", { n: ready.length }))}

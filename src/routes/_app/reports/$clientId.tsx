@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { accountKey } from "@/lib/client-match";
 import type { AssetClass } from "@/lib/extraction";
 import { formatTotals, type Totals } from "@/lib/holdings";
 import {
@@ -19,6 +20,7 @@ import type { MessageKey } from "@/lib/i18n/en";
 import { linkMap } from "@/lib/holding-links";
 import { isCounted, isMissingFromBankFile } from "@/lib/positions";
 import { SECTIONS, buildReport, splitByAccount, type ReportPosition, type AccountReport, type ReportSection, type SectionKey } from "@/lib/report";
+import { hasProblem, useTotalCheck, type TotalCheckItem } from "@/lib/use-total-check";
 import { holdingReturn, previousValuations, sumReturns, valueChange, type FundReturn, type ReturnBasis } from "@/lib/returns";
 
 export const Route = createFileRoute("/_app/reports/$clientId")({
@@ -85,6 +87,8 @@ function ReportCrafter() {
       return data;
     },
   });
+
+  const checks = (useTotalCheck().data?.items ?? []).filter((i) => i.entityId === clientId);
 
   const [reportLang, setReportLang] = useState<Lang>(uiLang);
   const [title, setTitle] = useState<string | null>(null); // null = default title in the report language
@@ -176,6 +180,12 @@ function ReportCrafter() {
           {check("r-src", t("rb.source"), opt.source, (v) => setOpt({ ...opt, source: v }))}
           {check("r-gloss", t("rb.glossary"), opt.glossary, (v) => setOpt({ ...opt, glossary: v }))}
         </div>
+        {checks.some(hasProblem) && (
+          <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm dark:bg-red-950/30">
+            <p>{t("rb.totalProblem")}</p>
+            <Link to="/review" className="mt-1 inline-block font-medium underline">{t("rb.totalOpen")}</Link>
+          </div>
+        )}
         {opt.fundDetails && noAmount > 0 && (
           <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
             <p>{t("rb.missingInvested", { n: noAmount })}</p>
@@ -205,6 +215,7 @@ function ReportCrafter() {
         opt={opt}
         report={report}
         accounts={accounts}
+        statements={checks}
         previous={previous}
         hidden={hidden}
         sold={sold}
@@ -225,12 +236,14 @@ type DocProps = {
   opt: Options;
   report: ReturnType<typeof buildReport>;
   accounts: AccountReport[];
+  /** Newest statement of each account, for gains it prints per group. */
+  statements: TotalCheckItem[];
   previous: ReturnType<typeof previousValuations>;
   hidden: number;
   sold: number;
 };
 
-function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note, opt, report, accounts, previous, hidden, sold }: DocProps) {
+function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note, opt, report, accounts, statements, previous, hidden, sold }: DocProps) {
   const { dir, locale } = LANGUAGES[lang];
   const r = (key: MessageKey, vars?: Vars) => translate(lang, key, vars);
   const n0 = (v: number | null) => (v === null ? "—" : v.toLocaleString(locale, { maximumFractionDigits: 0 }));
@@ -318,6 +331,12 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
   const H2 = ({ children }: { children: ReactNode }) => <h2 className="text-base font-semibold text-neutral-900">{children}</h2>;
   const th = "py-2 font-medium";
   const num = "whitespace-nowrap py-2 ps-3 text-end tabular-nums";
+
+  // Gains that a statement prints per group of investments, for accounts where some amounts invested aren't known.
+  const groupGains = statements
+    .map((s) => ({ s, groups: s.total.groups.filter((g) => g.gain !== null) }))
+    .filter(({ s, groups }) => groups.length > 0 && allItems.some((p) => p.asset_class !== "cash" && p.contributions_cumulative === null
+      && (!s.total.account || (p.account_key ?? "") === accountKey(s.total.account))));
 
   const renderSection = (s: ReportSection) => {
     // Every investment shows invested → paid back → current value → gain / loss. Cash has no cost, so not for cash alone.
@@ -635,6 +654,45 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                   </ul>
                 </div>
               )}
+            </section>
+          )}
+
+          {/* gains per group, as printed */}
+          {opt.earnings && groupGains.length > 0 && (
+            <section className="mt-10 break-inside-avoid">
+              <H2>{r("rep.groupTitle")}</H2>
+              <p className="mt-1 text-[13px] text-neutral-700">{r("rep.groupIntro")}</p>
+              {groupGains.map(({ s, groups }) => (
+                <div key={`${s.file.id}|${s.total.account ?? ""}`} className="mt-3 break-inside-avoid">
+                  <div className="text-xs font-semibold text-neutral-700">
+                    {[s.total.account ? r("rep.account", { account: iso(s.total.account) }) : null, s.total.as_of_date ? r("rep.valuedAsOf", { date: longDate(s.total.as_of_date) }) : null]
+                      .filter(Boolean).join(" · ")}
+                  </div>
+                  <table className="mt-1 w-full border-collapse">
+                    <thead>
+                      <tr className="border-b border-neutral-300 text-xs text-neutral-500">
+                        <th className={`${th} text-start`}>{r("rep.colGroup")}</th>
+                        <th className={`${th} ps-3 text-end`}>{r("rep.colPaidIn")}</th>
+                        <th className={`${th} ps-3 text-end`}>{r("rep.colValue")}</th>
+                        <th className={`${th} ps-3 text-end`}>{r("rep.colGain")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {groups.map((g) => (
+                        <tr key={g.name} className="border-b border-neutral-200 align-top">
+                          <td className="py-2">{g.asset_class === "unknown" ? <bdi>{g.name}</bdi> : r(`class.${g.asset_class}`)}</td>
+                          <td className={num}>{g.value === null ? "—" : money(g.value - g.gain!, s.total.currency)}</td>
+                          <td className={num}>{money(g.value, s.total.currency)}</td>
+                          <td className={`${num} ${g.gain! < 0 ? "text-red-700" : "text-emerald-700"}`}>
+                            {signedMoney(g.gain!, s.total.currency ?? "")}
+                            {g.return !== null && <div className="text-xs">{pct(g.return, true)}</div>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
             </section>
           )}
 

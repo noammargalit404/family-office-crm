@@ -3,10 +3,10 @@
 // AI model through Lovable's AI gateway. Every value is validated; nothing is guessed.
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import type { Database } from "@/integrations/supabase/types";
+import type { Database, Json } from "@/integrations/supabase/types";
 import { decodeText, parseCsv } from "@/lib/csv";
 import {
-  ASSET_CLASSES, validateRecord, parseStatementTable, type AssetClass, type ExtractedRecord,
+  ASSET_CLASSES, validateRecord, parseStatementTable, tableTotal, type AssetClass, type ExtractedRecord,
 } from "@/lib/extraction";
 import { MATCH_FLAGS, accountKey, decideClient, notAccountScope } from "@/lib/client-match";
 import { normalizeName } from "@/lib/names";
@@ -15,6 +15,7 @@ import { jumpFlag } from "@/lib/review-rules";
 import { investedScope, valueScope } from "@/lib/review-scope";
 import { readXlsx, type Cell } from "@/lib/xlsx";
 import { linkMap, rawHoldingKey } from "@/lib/holding-links";
+import { parseTotals, type StatementTotal } from "@/lib/statement-totals";
 
 type Db = SupabaseClient<Database>;
 
@@ -49,6 +50,37 @@ const FIELD_SCHEMA = {
   source_snippet: { type: ["string", "null"], description: "The short text the numbers were read from" },
 } as const;
 
+const nullable = (type: string, description?: string) => ({ type: [type, "null"], ...(description ? { description } : {}) });
+const object = (properties: Record<string, unknown>) =>
+  ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
+
+/** Totals the document prints about itself; used to check that every holding was read and approved. */
+const TOTALS_SCHEMA = {
+  type: "array",
+  items: object({
+    investor_name: nullable("string"),
+    account: nullable("string", "The client's account number as printed"),
+    currency: nullable("string", "ISO 4217 code"),
+    as_of_date: nullable("string", "Statement date, YYYY-MM-DD"),
+    total: nullable("number", "Total portfolio / account value as printed, including cash"),
+    groups: {
+      type: "array",
+      items: object({
+        name: { type: "string", description: "Group name as printed, e.g. Equities" },
+        asset_class: { type: "string", enum: ASSET_CLASSES },
+        value: nullable("number", "Group market value as printed"),
+        gain: nullable("number", "Accumulated gain or loss of the group as printed; negative for a loss"),
+        return: nullable("number", "Return of the group as printed, as a fraction: 15.7% is 0.157"),
+      }),
+    },
+  }),
+};
+
+const TOTALS_RULES = `- totals: one entry per client account (a document can hold several). Copy the total portfolio value and the
+  per-group summary (equities, bonds, structured notes, cash...) exactly as printed. Never add numbers up yourself:
+  when the document prints no total, use null, and when it prints no group summary, use an empty list.
+  Group asset_class: fund_open for equities and listed funds, unknown when a group mixes types.`;
+
 const PROMPT = `You read financial statements for a family office (fund administrator statements, capital account
 statements, bank/custodian holdings reports, structured note valuations). Extract one record per investor + holding.
 Rules:
@@ -65,9 +97,16 @@ Rules:
   holding. stated_return is a return or change %, never a bond's yield to maturity. If the document says the
   return covers a period (e.g. year to date), add a note saying so.
 - Skip subtotal and total rows.
-- confidence: lower it when a value was hard to read or ambiguous.`;
+- confidence: lower it when a value was hard to read or ambiguous.
+${TOTALS_RULES}`;
 
-async function callAi(content: unknown[]): Promise<ExtractedRecord[]> {
+const TOTALS_PROMPT = `You read financial statements. Return only the totals the document prints about itself.
+Numbers as plain numbers without separators; copy names as written (keep Hebrew as Hebrew).
+${TOTALS_RULES}`;
+
+type AiAnswer = { records: ExtractedRecord[]; totals: StatementTotal[] };
+
+async function callAi(content: unknown[], totalsOnly = false): Promise<AiAnswer> {
   const key = process.env["LOVABLE_API_KEY"];
   if (!key) throw new Error("AI is not configured (LOVABLE_API_KEY missing)");
   const res = await fetch(AI_URL, {
@@ -75,28 +114,15 @@ async function callAi(content: unknown[]): Promise<ExtractedRecord[]> {
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: AI_MODEL,
-      messages: [{ role: "system", content: PROMPT }, { role: "user", content }],
+      messages: [{ role: "system", content: totalsOnly ? TOTALS_PROMPT : PROMPT }, { role: "user", content }],
       response_format: {
         type: "json_schema",
         json_schema: {
           name: "statement_records",
           strict: true,
-          schema: {
-            type: "object",
-            properties: {
-              records: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: FIELD_SCHEMA,
-                  required: Object.keys(FIELD_SCHEMA),
-                  additionalProperties: false,
-                },
-              },
-            },
-            required: ["records"],
-            additionalProperties: false,
-          },
+          schema: object(totalsOnly
+            ? { totals: TOTALS_SCHEMA }
+            : { records: { type: "array", items: object(FIELD_SCHEMA) }, totals: TOTALS_SCHEMA }),
         },
       },
     }),
@@ -110,17 +136,18 @@ async function callAi(content: unknown[]): Promise<ExtractedRecord[]> {
   const json = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   const text = json.choices?.[0]?.message?.content;
   if (!text) throw new Error("AI returned no content");
-  let parsed: { records?: Record<string, unknown>[] };
+  let parsed: { records?: Record<string, unknown>[]; totals?: unknown };
   try {
     parsed = JSON.parse(text);
   } catch {
     throw new Error("AI returned invalid JSON");
   }
-  return (parsed.records ?? []).map((r) => {
+  const records = (parsed.records ?? []).map((r) => {
     const v = validateRecord(r, { confidence: 0.5 });
     v.notes.unshift("read by AI");
     return v;
   });
+  return { records, totals: parseTotals(parsed.totals) };
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -135,16 +162,28 @@ function rowsToText(rows: Cell[][]): string {
 
 // ---------------- reading ----------------
 
-async function extract(filename: string, bytes: Uint8Array, isBankFeed: boolean): Promise<{ records: ExtractedRecord[]; method: "table" | "ai" }> {
+/** A table's own total, when the table is about one client account. */
+function totalsOfTable(rows: Cell[][], records: ExtractedRecord[]): StatementTotal[] {
+  const total = tableTotal(rows);
+  const first = records[0];
+  if (total === null || !first) return [];
+  const who = (r: ExtractedRecord) => `${r.investor_name ?? ""}|${accountKey(r.admin_id) ?? ""}|${r.currency ?? ""}`;
+  if (records.some((r) => who(r) !== who(first))) return [];
+  const dates = records.map((r) => r.as_of_date).filter((d): d is string => !!d).sort();
+  return [{ investor_name: first.investor_name, account: first.admin_id, currency: first.currency, as_of_date: dates.at(-1) ?? null, total, groups: [] }];
+}
+
+async function extract(filename: string, bytes: Uint8Array, isBankFeed: boolean, totalsOnly = false): Promise<AiAnswer & { method: "table" | "ai" }> {
   const lower = filename.toLowerCase();
+  const ask = totalsOnly ? "Return the printed totals." : "Extract every holding record.";
   if (lower.endsWith(".pdf")) {
     if (bytes.length > MAX_AI_BYTES) throw new Error("PDF is too large to read (over 20 MB)");
     return {
       method: "ai",
-      records: await callAi([
-        { type: "text", text: `File name: ${filename}. Extract every holding record.` },
+      ...(await callAi([
+        { type: "text", text: `File name: ${filename}. ${ask}` },
         { type: "image_url", image_url: { url: `data:application/pdf;base64,${toBase64(bytes)}` } },
-      ]),
+      ], totalsOnly)),
     };
   }
   let rows: Cell[][];
@@ -154,11 +193,23 @@ async function extract(filename: string, bytes: Uint8Array, isBankFeed: boolean)
   else throw new Error("Unsupported file type");
 
   const table = parseStatementTable(rows, isBankFeed);
-  if (table.length) return { method: "table", records: table };
+  if (table.length) return { method: "table", records: table, totals: totalsOfTable(rows, table) };
   return {
     method: "ai",
-    records: await callAi([{ type: "text", text: `File name: ${filename}. Spreadsheet contents (cells separated by |):\n\n${rowsToText(rows)}` }]),
+    ...(await callAi([{ type: "text", text: `File name: ${filename}. ${ask} Spreadsheet contents (cells separated by |):\n\n${rowsToText(rows)}` }], totalsOnly)),
   };
+}
+
+/** Reads only the printed totals of a file that was read before totals were kept. Its holdings are not touched. */
+export async function readFileTotals(db: Db, rawFileId: string): Promise<{ totals: number }> {
+  const { data: file, error } = await db.from("raw_files").select("filename, source, storage_path").eq("id", rawFileId).single();
+  if (error) throw error;
+  const dl = await db.storage.from("raw-files").download(file.storage_path);
+  if (dl.error) throw dl.error;
+  const { totals } = await extract(file.filename, new Uint8Array(await dl.data.arrayBuffer()), file.source === "sanapir", true);
+  const { error: saveError } = await db.from("raw_files").update({ statement_totals: totals as unknown as Json }).eq("id", rawFileId);
+  if (saveError) throw saveError;
+  return { totals: totals.length };
 }
 
 function staleAfterDays(source: string): number {
@@ -237,7 +288,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
     const dl = await db.storage.from("raw-files").download(file.storage_path);
     if (dl.error) throw dl.error;
     const bytes = new Uint8Array(await dl.data.arrayBuffer());
-    const { records, method } = await extract(file.filename, bytes, file.source === "sanapir");
+    const { records, totals, method } = await extract(file.filename, bytes, file.source === "sanapir");
     result.method = method;
     if (records.length === 0) throw new Error("No holdings found in this file");
 
@@ -393,6 +444,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
 
     await db.from("raw_files").update({
       status: "extracted",
+      statement_totals: totals as unknown as Json,
       note: `${rows.length} holding${rows.length === 1 ? "" : "s"} read (${method === "ai" ? "AI" : "table"})`,
     }).eq("id", rawFileId);
     result.ok = true;
