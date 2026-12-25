@@ -4,6 +4,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Database } from "@/integrations/supabase/types";
 
+import { rememberedOriginal } from "./amounts";
 import type { AssetClass } from "./extraction";
 import { accountKey, accountScope, notAccountScope } from "./client-match";
 import { differentScope, linkScope, rawHoldingKey } from "./holding-links";
@@ -205,24 +206,55 @@ export async function setValue(r: QueueRecord, nav: number | null) {
   await saveRecord(r, { nav }, `value changed by ops (${r.nav ?? "empty"} → ${nav ?? "empty"})`);
 }
 
+type AmountField = "contributions_cumulative" | "distributions_cumulative";
+
+/** Remembers an amount for this client's holding, so later statements that don't state it get it too. */
+async function rememberAmount(r: QueueRecord, field: AmountField, amount: number | null) {
+  const name = field === "contributions_cumulative" ? "amount invested" : "amount paid back";
+  if (amount !== null && amount < 0) throw new Error(`The ${name} can't be negative`);
+  const scope = investedScope(r, field);
+  if (!scope) throw new Error("Match the client first: this amount is remembered per client");
+  const { data, error } = await supabase.from("corrections").select("original_value, corrected_value")
+    .eq("stage", "extraction").eq("scope_key", scope).eq("status", "active").maybeSingle();
+  fail(error);
+  await recordCorrection("extraction", scope, rememberedOriginal(r[field], data), amount, `${name} fixed on "${r.fund_name ?? ""}"`);
+  return `${name} changed by ops (${r[field] ?? "empty"} → ${amount ?? "empty"})`;
+}
+
 /** Amount invested: paid-in capital for funds, purchase cost for securities and notes. Used for return on capital. */
 export async function setInvested(r: QueueRecord, amount: number | null) {
-  if (amount !== null && amount < 0) throw new Error("The amount invested can't be negative");
   if (amount === r.contributions_cumulative) return;
-  const scope = investedScope(r, "contributions_cumulative");
-  if (!scope) throw new Error("Match the client first: this amount is remembered per client");
-  await recordCorrection("extraction", scope, r.contributions_cumulative, amount, `amount invested fixed on "${r.fund_name ?? ""}"`);
-  await saveRecord(r, { contributions_cumulative: amount }, `amount invested changed by ops (${r.contributions_cumulative ?? "empty"} → ${amount ?? "empty"})`);
+  const note = await rememberAmount(r, "contributions_cumulative", amount);
+  await saveRecord(r, { contributions_cumulative: amount }, note);
 }
 
 /** Total paid back so far: distributions, coupons, dividends. */
 export async function setPaidBack(r: QueueRecord, amount: number | null) {
-  if (amount !== null && amount < 0) throw new Error("The amount paid back can't be negative");
   if (amount === r.distributions_cumulative) return;
-  const scope = investedScope(r, "distributions_cumulative");
-  if (!scope) throw new Error("Match the client first: this amount is remembered per client");
-  await recordCorrection("extraction", scope, r.distributions_cumulative, amount, `amount paid back fixed on "${r.fund_name ?? ""}"`);
-  await saveRecord(r, { distributions_cumulative: amount }, `amount paid back changed by ops (${r.distributions_cumulative ?? "empty"} → ${amount ?? "empty"})`);
+  const note = await rememberAmount(r, "distributions_cumulative", amount);
+  await saveRecord(r, { distributions_cumulative: amount }, note);
+}
+
+/**
+ * Sets the amounts on an approved holding from the client's page. It stays approved: its value, date and client
+ * are not touched, and the change is in the notes, the corrections ledger and the audit log.
+ */
+export async function setApprovedAmounts(recordId: string, amounts: { invested: number | null; paidBack: number | null }) {
+  const { data, error } = await supabase.from("holdings_records").select(RECORD_COLUMNS).eq("id", recordId).single();
+  fail(error);
+  const r = data as QueueRecord;
+  if (r.status !== "approved") throw new Error("This holding is no longer approved; edit it in the review queue");
+  const patch: Partial<QueueRecord> = {};
+  const notes = [...r.notes];
+  for (const [field, amount] of [["contributions_cumulative", amounts.invested], ["distributions_cumulative", amounts.paidBack]] as const) {
+    if (amount === r[field]) continue;
+    notes.push(await rememberAmount(r, field, amount));
+    patch[field] = amount;
+  }
+  if (Object.keys(patch).length === 0) return;
+  fail((await supabase.from("holdings_records").update({
+    ...patch, notes, flags: r.flags.filter((f) => f !== "invested_carried_forward"),
+  }).eq("id", recordId)).error);
 }
 
 /**

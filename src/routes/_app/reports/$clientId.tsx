@@ -42,7 +42,7 @@ type Options = {
 
 function ReportCrafter() {
   const { clientId } = Route.useParams();
-  const { session } = useAuth();
+  const { session, canWrite } = useAuth();
   const { t, lang: uiLang } = useI18n();
 
   const client = useQuery({
@@ -107,6 +107,7 @@ function ReportCrafter() {
     })), [positions.data]);
   const hidden = (positions.data ?? []).filter((p) => p.suppressed).length;
   const sold = (positions.data ?? []).filter((p) => isMissingFromBankFile(p)).length;
+  const noAmount = rows.filter((p) => p.asset_class !== "cash" && p.contributions_cumulative === null).length;
   const anyIsin = rows.some((p) => !!p.isin);
   const report = useMemo(() => buildReport(rows, opt.include), [rows, opt.include]);
   const accounts = useMemo(() => splitByAccount(rows, opt.include), [rows, opt.include]);
@@ -175,6 +176,14 @@ function ReportCrafter() {
           {check("r-src", t("rb.source"), opt.source, (v) => setOpt({ ...opt, source: v }))}
           {check("r-gloss", t("rb.glossary"), opt.glossary, (v) => setOpt({ ...opt, glossary: v }))}
         </div>
+        {opt.fundDetails && noAmount > 0 && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/30">
+            <p>{t("rb.missingInvested", { n: noAmount })}</p>
+            {canWrite && (
+              <Link to="/clients/$clientId" params={{ clientId }} hash="invested" className="mt-1 inline-block font-medium underline">{t("invested.open")}</Link>
+            )}
+          </div>
+        )}
         <div>
           <Label htmlFor="r-note" className="text-xs">{t("rb.note")}</Label>
           <Textarea id="r-note" dir="auto" rows={4} value={note} onChange={(e) => setNote(e.target.value)} />
