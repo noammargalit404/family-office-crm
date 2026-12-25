@@ -59,3 +59,24 @@ export function groupAccounts(rows: { entity_id: string | null; admin_id: string
   }
   return new Map([...seen].map(([id, m]) => [id, [...m.values()]]));
 }
+
+/**
+ * Account of each row of ONE client, by the same rule as the current_positions view. A row without an account
+ * number takes the client's only account for that source, else the only account that holds the asset, else "".
+ */
+export function resolveAccounts<T extends { id: string; source: string | null; admin_id?: string | null }>(
+  rows: T[],
+  assetOf: (r: T) => string,
+): Map<string, string> {
+  const bySource = new Map<string, Set<string>>();
+  const byAsset = new Map<string, Set<string>>();
+  const add = (m: Map<string, Set<string>>, k: string, v: string) => m.set(k, (m.get(k) ?? new Set<string>()).add(v));
+  for (const r of rows) {
+    const k = accountKey(r.admin_id);
+    if (!k) continue;
+    add(bySource, r.source ?? "", k);
+    add(byAsset, assetOf(r), k);
+  }
+  const single = (s: Set<string> | undefined) => (s?.size === 1 ? [...s][0] : undefined);
+  return new Map(rows.map((r) => [r.id, accountKey(r.admin_id) ?? single(bySource.get(r.source ?? "")) ?? single(byAsset.get(assetOf(r))) ?? ""]));
+}
