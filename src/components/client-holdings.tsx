@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { AllocationCard } from "@/components/allocation-chart";
+import { InvestedEditor } from "@/components/invested-editor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -141,12 +142,13 @@ function GroupedTable({ rows, pending }: { rows: Row[]; pending?: boolean }) {
 
 export function ClientHoldings({ clientId }: { clientId: string }) {
   const { t, date } = useI18n();
+  const { canWrite } = useAuth();
   const approved = useQuery({
     queryKey: ["current_positions", clientId],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("current_positions")
-        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, unfunded_commitment, suppressed, not_in_latest_bank_file, bank_snapshot_date")
+        .select("id, fund_name, isin, currency, nav, as_of_date, effective_class, source, lag_days, unfunded_commitment, suppressed, not_in_latest_bank_file, bank_snapshot_date, admin_id, contributions_cumulative, distributions_cumulative")
         .eq("entity_id", clientId);
       if (error) throw error;
       return data;
@@ -184,6 +186,12 @@ export function ClientHoldings({ clientId }: { clientId: string }) {
     <div className="mt-8">
       {!approved.isLoading && !approved.error && live.length > 0 && (
         <div className="mb-8"><AllocationCard allocations={allocations} /></div>
+      )}
+      {canWrite && (
+        <InvestedEditor rows={(approved.data ?? []).filter((p) => isCounted(p) && p.id).map((p) => ({
+          id: p.id!, fund_name: p.fund_name, asset_class: p.effective_class, nav: p.nav, currency: p.currency, admin_id: p.admin_id,
+          invested: p.contributions_cumulative, paidBack: p.distributions_cumulative,
+        }))} />
       )}
       <h2 className="text-base font-semibold">{t("holdings.title")}</h2>
       <p className="mt-1 text-sm text-muted-foreground">{t("holdings.desc")}</p>
