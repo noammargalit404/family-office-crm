@@ -269,3 +269,17 @@ export function parseStatementTable(rows: Cell[][], isBankFeed: boolean): Extrac
   }
   return out;
 }
+
+/** The total a table prints for its value column (the last "Total" row under the first table), or null. */
+export function tableTotal(rows: Cell[][]): number | null {
+  const h = findHeader(rows);
+  const col = h < 0 ? -1 : (rows[h] ?? []).findIndex((c) => LOOKUP.get(norm(c)) === "nav");
+  if (col < 0) return null;
+  let total: number | null = null;
+  for (const r of rows.slice(h + 1)) {
+    const label = norm(r.find((c) => c !== null && c !== "") ?? "");
+    if (/^(subtotal)\b/.test(label)) continue;
+    if (/^(total|grand total)\b/.test(label) || /^(סה כ|סהכ|סך הכל)(\s|$)/.test(label)) total = toNumber(r[col]) ?? total;
+  }
+  return total;
+}
