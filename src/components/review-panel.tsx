@@ -10,18 +10,20 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { accountKey, notAccountScope, shortAccount } from "@/lib/client-match";
 import { ENTITY_TYPE_LABELS, type EntityType } from "@/lib/entities";
 import { ASSET_CLASSES, type AssetClass } from "@/lib/extraction";
 import { flagLabel } from "@/lib/flags";
 import { suggestSameHolding } from "@/lib/holding-links";
-import { LANGUAGES, useI18n } from "@/lib/i18n";
-import { suggestClients } from "@/lib/names";
+import { LANGUAGES, ltr, useI18n } from "@/lib/i18n";
+import { normalizeName, suggestClients } from "@/lib/names";
 import {
   approve, createClientAndLink, linkClient, linkSameHolding, markDifferentHolding, reject, rejectSuggestion, restoreRejected, setAssetClass, setCurrency, setDate,
-  setInvested, setPaidBack, setValue, toggleFlagged, undoApproval, type QueueRecord,
+  setInvested, setPaidBack, setValue, toggleFlagged, undoApproval, unlinkClient, type QueueRecord,
 } from "@/lib/review-actions";
 import { previousApproved } from "@/lib/previous-value";
 import { approvalBlockers } from "@/lib/review-rules";
+import { useClientAccounts } from "@/lib/use-client-accounts";
 
 export type PanelRecord = QueueRecord & {
   source_snippet: string | null;
@@ -49,6 +51,19 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
   const { t, lang, dir, date: fmtDate } = useI18n();
   const locale = LANGUAGES[lang].locale;
   const clients = useClients();
+  const accounts = useClientAccounts();
+  // Clients that ops ruled out for this account number.
+  const account = accountKey(record?.admin_id);
+  const ruledOut = useQuery({
+    queryKey: ["corrections", "not-this-account", account],
+    enabled: !!account && !record?.entity_id,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("corrections").select("scope_key")
+        .eq("stage", "entity_match").eq("status", "active").like("scope_key", `account:${account}|not:%`);
+      if (error) throw error;
+      return data.map((d) => d.scope_key);
+    },
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nav, setNav] = useState("");
@@ -86,8 +101,8 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
       id: c.id,
       names: [c.display_name, ...c.entity_aliases.filter((a) => a.status === "confirmed").map((a) => a.alias_raw)],
       rejectedKeys: c.entity_aliases.filter((a) => a.status === "rejected").map((a) => a.alias_key),
-    })));
-  }, [record?.investor_name, record?.entity_id, clients.data]);
+    }))).filter((s) => !account || !(ruledOut.data ?? []).includes(notAccountScope(account, s.entityId)));
+  }, [record?.investor_name, record?.entity_id, clients.data, account, ruledOut.data]);
 
   // The client's current holdings and the remembered "same holding" decisions, for the suggestion below.
   const clientHoldings = useQuery({
@@ -122,6 +137,14 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
   const editable = canWrite && !decided;
   const nameOf = (id: string) => clients.data?.find((c) => c.id === id)?.display_name ?? t("panel.client");
   const blockers = approvalBlockers(r);
+  // Account endings next to the name, so two clients with the same name can be told apart.
+  const accountsLabel = (id: string) => {
+    const list = accounts.data?.get(id) ?? [];
+    return list.length ? ` · ${list.map((a) => ltr(shortAccount(a))).join(", ")}` : "";
+  };
+  // "Not this client" needs an account number when the name really is one of the client's own names.
+  const ownName = (id: string) => !!r.investor_name && !!clients.data?.find((c) => c.id === id)?.entity_aliases
+    .some((a) => a.status === "confirmed" && a.alias_key === normalizeName(r.investor_name!).exactKey);
 
   async function run(action: () => Promise<unknown>, close = false) {
     setBusy(true);
@@ -180,9 +203,21 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
             <h3 className="font-semibold">{t("panel.client")}</h3>
             <p className="text-muted-foreground">
               {t("panel.nameInFile")} <span className="text-foreground" dir="auto">{r.investor_name ?? t("panel.noneName")}</span>
+              {r.admin_id && <> · {t("panel.account")} <span className="text-foreground" dir="ltr">{r.admin_id}</span></>}
             </p>
+            {!r.entity_id && r.flags.includes("new_account_for_name") && (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-2 dark:bg-amber-950/30">{t("panel.newAccount")}</p>
+            )}
+            {!r.entity_id && r.flags.includes("same_name_clients") && (
+              <p className="rounded-md border border-amber-300 bg-amber-50 p-2 dark:bg-amber-950/30">{t("panel.sameName")}</p>
+            )}
             {r.entity_id ? (
-              <p>{t("panel.matchedTo")} <span className="font-medium" dir="auto">{r.entities?.display_name ?? nameOf(r.entity_id)}</span></p>
+              <p>{t("panel.matchedTo")} <span className="font-medium" dir="auto">{r.entities?.display_name ?? nameOf(r.entity_id)}</span>
+                <span className="text-xs text-muted-foreground">{accountsLabel(r.entity_id)}</span>
+                {editable && (
+                  <Button size="sm" variant="ghost" className="ms-2" disabled={busy} onClick={() => void run(() => unlinkClient(r))}>{t("panel.notThis")}</Button>
+                )}
+              </p>
             ) : editable && r.investor_name ? (
               <div className="space-y-3">
                 {suggestions.length > 0 && (
@@ -191,11 +226,13 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
                     {suggestions.map((s) => (
                       <div key={s.entityId} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
                         <span className="flex-1" dir="auto">
-                          {nameOf(s.entityId)} <span className="text-xs text-muted-foreground">{t("panel.similar", { n: Math.round(s.score * 100), name: s.matchedName })}</span>
+                          {nameOf(s.entityId)}<span className="text-xs text-muted-foreground">{accountsLabel(s.entityId)}</span> <span className="text-xs text-muted-foreground">{t("panel.similar", { n: Math.round(s.score * 100), name: s.matchedName })}</span>
                           {s.legalFormDiffers && <Badge variant="outline" className="ms-1 text-xs">{t("panel.legalForm")}</Badge>}
                         </span>
                         <Button size="sm" disabled={busy} onClick={() => void run(() => linkClient(r, s.entityId))}>{t("panel.same")}</Button>
-                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => rejectSuggestion(r, s.entityId))}>{t("panel.notThis")}</Button>
+                        {(account || !ownName(s.entityId)) && (
+                          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => rejectSuggestion(r, s.entityId))}>{t("panel.notThis")}</Button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -206,7 +243,7 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
                     <Select value={pick} onValueChange={setPick}>
                       <SelectTrigger><SelectValue placeholder={t("panel.select")} /></SelectTrigger>
                       <SelectContent>
-                        {(clients.data ?? []).map((c) => <SelectItem key={c.id} value={c.id}>{c.display_name}</SelectItem>)}
+                        {(clients.data ?? []).map((c) => <SelectItem key={c.id} value={c.id}>{c.display_name}{accountsLabel(c.id)}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>
@@ -226,7 +263,7 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
                   <Button size="sm" variant="outline" disabled={busy || !newName.trim()}
                     onClick={() => void run(() => createClientAndLink(r, newName, newType))}>{t("panel.create")}</Button>
                 </div>
-                <p className="text-xs text-muted-foreground">{t("panel.remembered", { name: r.investor_name })}</p>
+                <p className="text-xs text-muted-foreground">{r.admin_id ? t("panel.rememberedAccount", { name: r.investor_name, account: ltr(r.admin_id) }) : t("panel.remembered", { name: r.investor_name })}</p>
               </div>
             ) : (
               <p className="text-muted-foreground">{t("panel.notMatched")}</p>
@@ -278,17 +315,17 @@ export function ReviewPanel({ record, onClose }: { record: PanelRecord | null; o
               </div>
               <div>
                 <Label className="text-xs" htmlFor="rv-invested">{t("panel.invested")}</Label>
-                <Input id="rv-invested" inputMode="decimal" dir="ltr" value={invested} disabled={!editable || busy}
+                <Input id="rv-invested" inputMode="decimal" dir="ltr" value={invested} disabled={!editable || busy || !r.entity_id}
                   onChange={(e) => setInvestedVal(e.target.value)}
                   onBlur={() => void run(() => setInvested(r, numOrNull(invested)))} />
               </div>
               <div>
                 <Label className="text-xs" htmlFor="rv-paidback">{t("panel.paidBack")}</Label>
-                <Input id="rv-paidback" inputMode="decimal" dir="ltr" value={paidBack} disabled={!editable || busy}
+                <Input id="rv-paidback" inputMode="decimal" dir="ltr" value={paidBack} disabled={!editable || busy || !r.entity_id}
                   onChange={(e) => setPaidBackVal(e.target.value)}
                   onBlur={() => void run(() => setPaidBack(r, numOrNull(paidBack)))} />
               </div>
-              <p className="col-span-2 -mt-1 text-xs text-muted-foreground">{t("panel.investedHint")}</p>
+              <p className="col-span-2 -mt-1 text-xs text-muted-foreground">{t("panel.investedHint")}{editable && !r.entity_id ? ` ${t("panel.investedNeedsClient")}` : ""}</p>
               <div>
                 <Label className="text-xs" htmlFor="rv-date">{t("panel.date")}</Label>
                 <Input id="rv-date" type="date" value={dateVal} disabled={!editable || busy} onChange={(e) => setDateVal(e.target.value)}

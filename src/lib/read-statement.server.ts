@@ -8,10 +8,11 @@ import { decodeText, parseCsv } from "@/lib/csv";
 import {
   ASSET_CLASSES, validateRecord, parseStatementTable, type AssetClass, type ExtractedRecord,
 } from "@/lib/extraction";
+import { MATCH_FLAGS, accountKey, decideClient, notAccountScope } from "@/lib/client-match";
 import { normalizeName } from "@/lib/names";
 import { previousApproved } from "@/lib/previous-value";
 import { jumpFlag } from "@/lib/review-rules";
-import { valueScope } from "@/lib/review-scope";
+import { investedScope, valueScope } from "@/lib/review-scope";
 import { readXlsx, type Cell } from "@/lib/xlsx";
 import { linkMap, rawHoldingKey } from "@/lib/holding-links";
 
@@ -30,7 +31,7 @@ const FIELD_SCHEMA = {
   investor_name: { type: ["string", "null"], description: "Investor / client / account holder exactly as written" },
   fund_name: { type: ["string", "null"], description: "Fund, security or instrument name" },
   isin: { type: ["string", "null"] },
-  admin_id: { type: ["string", "null"], description: "Investor or account id at the administrator" },
+  admin_id: { type: ["string", "null"], description: "The client's own account or investor number as printed; never a security number, ticker or ISIN" },
   currency: { type: ["string", "null"], description: "ISO 4217 code, e.g. USD" },
   as_of_date: { type: ["string", "null"], description: "Valuation / statement date, YYYY-MM-DD" },
   nav: { type: ["number", "null"], description: "Current valuation (NAV / market value / capital account)" },
@@ -164,14 +165,50 @@ function staleAfterDays(source: string): number {
   return source === "sanapir" ? 5 : 120;
 }
 
-async function linkClient(db: Db, investor: string | null): Promise<string | null> {
-  if (!investor) return null;
-  const { data, error } = await db
-    .from("entity_aliases").select("entity_id")
-    .eq("alias_key", normalizeName(investor).exactKey).eq("status", "confirmed");
-  if (error) throw error;
-  const ids = [...new Set(data.map((d) => d.entity_id))];
-  return ids.length === 1 ? (ids[0] ?? null) : null; // several clients with the same name: ops decides
+/**
+ * Matches statements to clients by confirmed name plus account number (rules in client-match.ts).
+ * Answers are kept for the whole file, so each name + account is looked up once.
+ */
+function clientMatcher(db: Db) {
+  const cache = new Map<string, ReturnType<typeof decideClient>>();
+  return async (investor: string | null, adminId: string | null): Promise<ReturnType<typeof decideClient>> => {
+    if (!investor) return { entityId: null, reason: "unknown" };
+    const nameKey = normalizeName(investor).exactKey;
+    const account = accountKey(adminId);
+    const cacheKey = `${nameKey}#${account ?? ""}`;
+    const hit = cache.get(cacheKey);
+    if (hit) return hit;
+
+    const { data: aliases, error } = await db
+      .from("entity_aliases").select("entity_id").eq("alias_key", nameKey).eq("status", "confirmed");
+    if (error) throw error;
+    const candidates: string[] = Array.from(new Set<string>(aliases.map((d) => String(d.entity_id))));
+    const accountsOf = new Map<string, Set<string>>();
+    const notThese = new Set<string>();
+    const add = (id: string, key: string | null) => {
+      if (key) accountsOf.set(id, (accountsOf.get(id) ?? new Set<string>()).add(key));
+    };
+    if (candidates.length && account) {
+      const { data: held, error: heldErr } = await db.from("current_positions").select("entity_id, admin_id").in("entity_id", candidates);
+      if (heldErr) throw heldErr;
+      for (const h of held) if (h.entity_id) add(String(h.entity_id), accountKey(h.admin_id === null ? null : String(h.admin_id)));
+      const { data: decided, error: decErr } = await db.from("corrections").select("scope_key, corrected_value")
+        .eq("stage", "entity_match").eq("status", "active").in("corrected_value", candidates);
+      if (decErr) throw decErr;
+      for (const d of decided) {
+        const scope = String(d.scope_key);
+        if (scope.startsWith("account:")) add(String(d.corrected_value), scope.slice("account:".length));
+      }
+      const { data: no, error: noErr } = await db.from("corrections").select("scope_key")
+        .eq("stage", "entity_match").eq("status", "active").in("scope_key", candidates.map((id) => notAccountScope(account, id)));
+      if (noErr) throw noErr;
+      const refused = new Set(no.map((n) => String(n.scope_key)));
+      for (const id of candidates) if (refused.has(notAccountScope(account, id))) notThese.add(id);
+    }
+    const result = decideClient({ candidates, account, accountsOf, notThese });
+    cache.set(cacheKey, result);
+    return result;
+  };
 }
 
 /** Reads up to `limit` files that are stored but not read yet, oldest first. Used by the hourly job. */
@@ -236,7 +273,17 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
     }
 
     // Remembered manual fixes: same source + holding + same wrong value => apply the fix.
-    const scopes = records.flatMap((r) => (["nav", "as_of_date", "currency", "contributions_cumulative", "distributions_cumulative"] as const).map((f) => valueScope({ source: file.source, fund_name: r.fund_name }, f)));
+    // The amount invested / paid back is remembered per client, so clients are matched first.
+    const match = clientMatcher(db);
+    const matches: Awaited<ReturnType<typeof match>>[] = [];
+    for (const r of records) matches.push(await match(r.investor_name, r.admin_id));
+    const investedKey = (r: ExtractedRecord, entityId: string | null, f: "contributions_cumulative" | "distributions_cumulative") =>
+      investedScope({ source: file.source, fund_name: r.fund_name, entity_id: entityId, admin_id: r.admin_id }, f);
+    const scopes = records.flatMap((r, i) => [
+      ...(["nav", "as_of_date", "currency"] as const).map((f) => valueScope({ source: file.source, fund_name: r.fund_name }, f)),
+      ...(["contributions_cumulative", "distributions_cumulative"] as const)
+        .map((f) => investedKey(r, matches[i]?.entityId ?? null, f)).filter((k): k is string => k !== null),
+    ]);
     const fixes = new Map<string, { original_value: string | null; corrected_value: string | null }>();
     if (scopes.length) {
       const { data: fx, error: fxErr } = await db.from("corrections")
@@ -247,7 +294,9 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
     }
 
     const rows = [];
-    for (const r of records) {
+    for (const [i, r] of records.entries()) {
+      const matched = matches[i] ?? { entityId: null, reason: "unknown" as const };
+      const entityId = matched.entityId;
       const appliedFixes: string[] = [];
       const navAsRead = r.nav;
       const navFix = fixes.get(valueScope({ source: file.source, fund_name: r.fund_name }, "nav"));
@@ -267,7 +316,8 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
       }
       let carriedInvested = false;
       for (const field of ["contributions_cumulative", "distributions_cumulative"] as const) {
-        const fix = fixes.get(valueScope({ source: file.source, fund_name: r.fund_name }, field));
+        const key = investedKey(r, entityId, field);
+        const fix = key ? fixes.get(key) : undefined;
         const asRead = r[field];
         // Same rule as the value: only when the file says exactly what was corrected before (empty counts).
         if (fix && (fix.original_value === null ? asRead === null : asRead !== null && Number(fix.original_value) === asRead)) {
@@ -278,7 +328,6 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
           appliedFixes.push(`${label} fixed from memory (${fix.original_value ?? "empty"} → ${fix.corrected_value ?? "empty"})`);
         }
       }
-      const entityId = await linkClient(db, r.investor_name);
       const notes = [...r.notes, ...appliedFixes];
       let cls = r.asset_class;
       const nameKey = r.isin ? null : rawHoldingKey(r);
@@ -287,9 +336,11 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
         notes.push(`classification locked to ${lockedCls} (file said ${cls})`);
         cls = lockedCls;
       }
-      if (entityId) notes.push("client linked by confirmed name");
+      if (entityId) notes.push(matched.reason === "account" ? "client linked by name and account number" : "client linked by confirmed name");
       const flags: string[] = [];
       if (!entityId) flags.push("client_not_linked");
+      const matchFlag = MATCH_FLAGS[matched.reason];
+      if (matchFlag) flags.push(matchFlag);
       if (r.nav === null) flags.push("missing_nav");
       if (!r.as_of_date) flags.push("missing_as_of_date");
       else {

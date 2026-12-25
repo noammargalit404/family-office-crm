@@ -173,7 +173,7 @@ const ALIASES: Record<string, string[]> = {
   fund_name: ["fund", "fund name", "security", "security name", "instrument", "instrument name", "description",
     "asset", "asset name", "holding", "investment", "name", "שם נכס", "שם קרן", "קרן", "נייר ערך", "שם נייר", "שם נייר ערך"],
   isin: ["isin", "isin code", "קוד isin", "מספר נייר", "מס נייר"],
-  admin_id: ["administrator id", "admin id", "investor id", "account", "account number", "account no", "security id", "מספר חשבון"],
+  admin_id: ["administrator id", "admin id", "investor id", "account", "account number", "account no", "מספר חשבון"],
   currency: ["currency", "ccy", "cur", "מטבע"],
   as_of_date: ["as of", "as of date", "valuation date", "statement date", "date", "nav date", "period end",
     "report date", "תאריך", "תאריך שערוך", "תאריך דוח", "תאריך ערך"],

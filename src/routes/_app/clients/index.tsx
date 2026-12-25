@@ -21,8 +21,10 @@ import { isCounted } from "@/lib/positions";
 import { useAuth } from "@/lib/auth";
 import type { AssetClass } from "@/lib/extraction";
 import { ENTITY_TYPE_LABELS, type EntityType } from "@/lib/entities";
-import { LANGUAGES, useI18n } from "@/lib/i18n";
+import { LANGUAGES, ltr, useI18n } from "@/lib/i18n";
+import { shortAccount } from "@/lib/client-match";
 import { normalizeName } from "@/lib/names";
+import { useClientAccounts } from "@/lib/use-client-accounts";
 
 export const Route = createFileRoute("/_app/clients/")({
   head: () => ({ meta: [{ title: "Clients | Family Office CRM" }] }),
@@ -63,6 +65,17 @@ function ClientsPage() {
     .filter((p) => isCounted(p))
     .map((p) => ({ entity_id: p.entity_id, nav: p.nav, currency: p.currency, asset_class: (p.effective_class ?? "unknown") as AssetClass }))),
   [positions.data]);
+
+  const accounts = useClientAccounts();
+  // Clients that share a name show their account endings.
+  const nameCount = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of clients.data ?? []) {
+      const k = normalizeName(c.display_name).exactKey;
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return m;
+  }, [clients.data]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -109,6 +122,13 @@ function ClientsPage() {
                     <Link to="/clients/$clientId" params={{ clientId: c.id }} className="font-medium hover:underline" dir="auto">
                       {c.display_name}
                     </Link>
+                    {(nameCount.get(normalizeName(c.display_name).exactKey) ?? 0) > 1 && (
+                      <div className="text-xs text-muted-foreground">
+                        {accounts.data?.get(c.id)?.length
+                          ? t("clients.sameNameAccounts", { accounts: accounts.data.get(c.id)!.map((a) => ltr(shortAccount(a))).join(", ") })
+                          : t("clients.sameNameNoAccount")}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell>{t(`entity.${c.type}`)}</TableCell>
                   <TableCell className="whitespace-nowrap text-end tabular-nums">
@@ -142,10 +162,22 @@ function AddClientDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [type, setType] = useState<EntityType>("person");
+  // Name for which the "already exists" warning was shown; adding it again is then a deliberate choice.
+  const [warnedFor, setWarnedFor] = useState<string | null>(null);
 
   const create = useMutation({
     mutationFn: async () => {
       const displayName = name.trim();
+      const key = normalizeName(displayName).exactKey;
+      if (warnedFor !== key) {
+        const { data: same, error: sameError } = await supabase.from("entity_aliases")
+          .select("entity_id").eq("alias_key", key).eq("status", "confirmed").limit(1);
+        if (sameError) throw sameError;
+        if (same.length > 0) {
+          setWarnedFor(key);
+          return false;
+        }
+      }
       const { data: entity, error } = await supabase
         .from("entities")
         .insert({ display_name: displayName, type })
@@ -161,8 +193,11 @@ function AddClientDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
         source: "canonical",
       });
       if (aliasError) throw aliasError;
+      return true;
     },
-    onSuccess: async () => {
+    onSuccess: async (added) => {
+      if (!added) return;
+      setWarnedFor(null);
       await qc.invalidateQueries({ queryKey: ["entities"] });
       setName("");
       setType("person");
@@ -176,7 +211,7 @@ function AddClientDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
   }
 
   return (
-    <Dialog open={open} onOpenChange={(v) => { if (!v) create.reset(); onOpenChange(v); }}>
+    <Dialog open={open} onOpenChange={(v) => { if (!v) { create.reset(); setWarnedFor(null); } onOpenChange(v); }}>
       <DialogContent>
         <form onSubmit={onSubmit}>
           <DialogHeader>
@@ -199,12 +234,15 @@ function AddClientDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                 </SelectContent>
               </Select>
             </div>
+            {name.trim() && warnedFor === normalizeName(name).exactKey && (
+              <p role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm dark:bg-amber-950/30">{t("clients.sameNameWarning")}</p>
+            )}
             {create.error && <p role="alert" className="text-sm text-destructive">{create.error.message}</p>}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t("common.cancel")}</Button>
             <Button type="submit" disabled={create.isPending || !name.trim()}>
-              {create.isPending ? t("common.saving") : t("clients.add")}
+              {create.isPending ? t("common.saving") : name.trim() && warnedFor === normalizeName(name).exactKey ? t("clients.addAnyway") : t("clients.add")}
             </Button>
           </DialogFooter>
         </form>
