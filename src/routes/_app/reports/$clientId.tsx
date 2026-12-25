@@ -69,7 +69,7 @@ function ReportCrafter() {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("holdings_records")
-        .select("id, isin, fund_name, source, as_of_date, nav, currency, contributions_cumulative, distributions_cumulative, quantity, created_at, admin_id")
+        .select("id, isin, fund_name, source, as_of_date, nav, currency, contributions_cumulative, distributions_cumulative, quantity, created_at, admin_id, raw_file_id")
         .eq("entity_id", clientId).eq("status", "approved");
       if (error) throw error;
       return data;
@@ -228,6 +228,8 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
   // Keep numbers, signs and currency codes in a fixed left-to-right order inside Hebrew text.
   const iso = (x: string) => `\u2066${x}\u2069`;
   const money = (v: number | null, ccy: string | null) => (v === null ? "—" : iso(`${n0(v)}${ccy ? ` ${ccy}` : ""}`));
+  const signedMoney = (v: number, ccy: string) =>
+    iso(`${v.toLocaleString(locale, { maximumFractionDigits: 0, signDisplay: "exceptZero" })} ${ccy}`);
   const pct = (v: number, signed = false) =>
     iso(v.toLocaleString(locale, { style: "percent", maximumFractionDigits: 1, ...(signed ? { signDisplay: "exceptZero" as const } : {}) }));
   const multiple = (v: number) => iso(`${v.toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x`);
@@ -247,13 +249,15 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
     .filter((x): x is { p: ReportPosition; hr: { ret: FundReturn; basis: ReturnBasis } } => x.hr !== null)
     .map(({ p, hr }) => ({ p, ret: hr.ret, basis: hr.basis }));
   const anyStated = earned.some((x) => x.basis === "stated");
-  // Gain since each holding's previous statement, per currency (only holdings that appear in both).
+  // Change since each holding's previous statement, per currency. Only changes that exclude purchases and sales are a gain;
+  // the rest are added up apart and described as a change in value.
   const sinceLast: Record<string, { gain: number; base: number; n: number }> = {};
+  const unclear: Record<string, { gain: number; base: number; n: number }> = {};
   for (const p of allItems) {
     const ch = valueChange(p, previous.get(p.id) ?? null);
     if (!ch) continue;
     const k = p.currency ?? "?";
-    const t = (sinceLast[k] ??= { gain: 0, base: 0, n: 0 });
+    const t = ((ch.flowsUnknown ? unclear : sinceLast)[k] ??= { gain: 0, base: 0, n: 0 });
     t.gain += ch.change;
     t.base += ch.previous;
     t.n += 1;
@@ -274,6 +278,11 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
       n: x.n, gainWord: r(x.gain >= 0 ? "rep.gainWord.gain" : "rep.gainWord.loss"),
       gain: money(Math.abs(x.gain), ccy), pct: pct(x.base > 0 ? x.gain / x.base : 0, true),
     }));
+  }
+  const unclearEntries = Object.entries(unclear);
+  if (unclearEntries.length === 1) {
+    const [ccy, x] = unclearEntries[0]!;
+    summary.push(r("rep.summary.sinceLastUnclear", { n: x.n, change: signedMoney(x.gain, ccy), pct: pct(x.base > 0 ? x.gain / x.base : 0, true) }));
   }
   const singleEarn = Object.entries(earnedTotals);
   if (singleEarn.length === 1) {
@@ -380,12 +389,12 @@ function ReportDocument({ lang, clientName, title, reportDate, preparedBy, note,
                       <td className={num}>
                         {ch ? (
                           <>
-                            <span className={ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : ""}>{pct(ch.pct, true)}</span>
-                            <div className={`text-xs ${ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : "text-neutral-500"}`}>
+                            <span className={ch.flowsUnknown ? "" : ch.change < 0 ? "text-red-700" : ch.change > 0 ? "text-emerald-700" : ""}>{pct(ch.pct, true)}</span>
+                            <div className={`text-xs ${ch.flowsUnknown || ch.change === 0 ? "text-neutral-500" : ch.change < 0 ? "text-red-700" : "text-emerald-700"}`}>
                               {money(ch.change, p.currency)}
                             </div>
                             {ch.previousDate && <div className="text-xs text-neutral-500">{r("rep.sincePrev", { date: date(ch.previousDate) })}</div>}
-                            {ch.unitsOnOneSideOnly && <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-amber-700">{r("rep.unitsOneSide")}</div>}
+                            {ch.flowsUnknown && ch.change !== 0 && <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-amber-700">{r("rep.unitsOneSide")}</div>}
                             {ch.netFlow !== null && ch.netFlow !== 0 && (
                               <div className="ms-auto w-24 whitespace-normal text-[11px] leading-tight text-neutral-500">
                                 {r(ch.netFlow > 0 ? "rep.moneyAdded" : "rep.moneyOut", { amount: money(Math.abs(ch.netFlow), p.currency) })}

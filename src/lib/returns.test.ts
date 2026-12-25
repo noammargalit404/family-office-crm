@@ -142,6 +142,22 @@ describe("previousValuations for an updated statement on the same day", () => {
   });
   it("marks a change where units are known on one statement only", () => {
     const c = valueChange({ nav: 158_000, currency: "ILS", quantity: 1000 }, { nav: 139_500, currency: "ILS", as_of_date: "2026-12-23", quantity: null })!;
-    expect(c.unitsOnOneSideOnly).toBe(true);
+    expect(c.flowsUnknown).toBe(true);
+  });
+});
+
+describe("a file that was read and approved twice", () => {
+  const r = (id: string, raw_file_id: string, nav: number, time: string) =>
+    ({ id, raw_file_id, nav, isin: null, fund_name: "ממשלתי שקלי 0430", source: "fund_report", as_of_date: "2026-12-23", currency: "ILS", created_at: `2026-12-23T${time}:00Z` });
+  it("is compared with the previous file, not with itself", () => {
+    const hist = [r("a", "f1", 185_000, "21:12"), r("b", "f2", 168_000, "21:46"), r("c", "f2", 168_000, "21:47")];
+    expect(previousValuations([hist[2]!], hist).get("c")?.nav).toBe(185_000);
+  });
+});
+
+describe("changes that can't be told apart from purchases or sales", () => {
+  it("are marked when units and amounts invested are missing", () => {
+    expect(valueChange({ nav: 168, currency: "ILS" }, { nav: 185, currency: "ILS", as_of_date: null })!.flowsUnknown).toBe(true);
+    expect(valueChange({ nav: 168, currency: "ILS", quantity: 1 }, { nav: 185, currency: "ILS", as_of_date: null, quantity: 1 })!.flowsUnknown).toBeUndefined();
   });
 });

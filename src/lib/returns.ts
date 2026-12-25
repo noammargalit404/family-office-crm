@@ -90,8 +90,8 @@ export type ValueChange = {
   pct: number;
   /** Money added (+) or taken out (−) in between; null when it can't be told from the figures. */
   netFlow: number | null;
-  /** Units are known on one statement only, so the change may include units bought or sold. */
-  unitsOnOneSideOnly?: boolean;
+  /** Neither units nor amounts invested are known on both statements, so the change may include purchases, sales or deposits. */
+  flowsUnknown?: boolean;
 };
 
 type Flows = { contributions_cumulative?: number | null; distributions_cumulative?: number | null; quantity?: number | null };
@@ -116,7 +116,6 @@ export function valueChange(
     const gain = oldUnitsNow - previous.nav;
     return { previous: previous.nav, previousDate: previous.as_of_date, change: gain, pct: gain / previous.nav, netFlow: current.nav - oldUnitsNow };
   }
-  const oneSide = (qNow !== null) !== (qBefore !== null);
   const inNow = current.contributions_cumulative ?? null;
   const inBefore = previous.contributions_cumulative ?? null;
   let netFlow: number | null = null;
@@ -130,7 +129,7 @@ export function valueChange(
   const base = previous.nav + Math.max(0, netFlow ?? 0);
   return {
     previous: previous.nav, previousDate: previous.as_of_date, change, pct: base > 0 ? change / base : 0, netFlow,
-    ...(oneSide && netFlow === null ? { unitsOnOneSideOnly: true } : {}),
+    ...(netFlow === null ? { flowsUnknown: true } : {}),
   };
 }
 
@@ -149,7 +148,7 @@ export function holdingKey(
  */
 export function previousValuations<T extends { id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; admin_id?: string | null }>(
   current: T[],
-  approvedHistory: ({ id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null; created_at?: string | null; admin_id?: string | null } & Flows)[],
+  approvedHistory: ({ id: string; isin: string | null; fund_name: string | null; source: string | null; as_of_date: string | null; nav: number | null; currency: string | null; created_at?: string | null; admin_id?: string | null; raw_file_id?: string | null } & Flows)[],
   /** "Same holding" links (raw key → linked key), so a renamed holding still finds its previous value. */
   links?: Map<string, string>,
 ): Map<string, { nav: number | null; currency: string | null; as_of_date: string | null } & Flows> {
@@ -161,12 +160,16 @@ export function previousValuations<T extends { id: string; isin: string | null; 
   const known = new Set(approvedHistory.map((h) => h.id));
   const all = [...approvedHistory, ...current.filter((c) => !known.has(c.id))];
   const accounts = resolveAccounts(all, (r) => holdingKey(r, links));
+  // A file read (and approved) twice is one statement: never compare it with itself.
+  const fileOf = new Map(approvedHistory.map((h) => [h.id, h.raw_file_id ?? null]));
   for (const c of current) {
     if (!c.as_of_date) continue;
+    const file = fileOf.get(c.id) ?? null;
     const key = holdingKey(c, links);
     const mine = order({ as_of_date: c.as_of_date, created_at: created.get(c.id) ?? null });
     let best: (typeof approvedHistory)[number] | null = null;
     for (const h of approvedHistory) {
+      if (file !== null && h.raw_file_id === file) continue;
       if (h.id === c.id || !h.as_of_date || holdingKey(h, links) !== key || accounts.get(h.id) !== accounts.get(c.id)) continue;
       const theirs = order(h);
       const before = h.as_of_date < c.as_of_date || (h.as_of_date === c.as_of_date && !!h.created_at && !!created.get(c.id) && theirs < mine);
