@@ -1,0 +1,1 @@
+alter table public.raw_files add column if not exists statement_totals jsonb; comment on column public.raw_files.statement_totals is 'Totals printed on the statement, one entry per client account; null = not checked yet, [] = the statement prints no total';

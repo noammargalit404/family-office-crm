@@ -375,6 +375,7 @@ export type Database = {
           sender: string | null
           sha256: string
           source: Database["public"]["Enums"]["source_kind"]
+          statement_totals: Json | null
           status: string
           storage_path: string
         }
@@ -389,6 +390,7 @@ export type Database = {
           sender?: string | null
           sha256: string
           source: Database["public"]["Enums"]["source_kind"]
+          statement_totals?: Json | null
           status?: string
           storage_path: string
         }
@@ -402,6 +404,7 @@ export type Database = {
           sender?: string | null
           sha256?: string
           source?: Database["public"]["Enums"]["source_kind"]
+          statement_totals?: Json | null
           status?: string
           storage_path?: string
         }

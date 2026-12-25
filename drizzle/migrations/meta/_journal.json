@@ -57,6 +57,13 @@
       "when": 1798187654386,
       "tag": "0007_replace_current_positions_account_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798208733727,
+      "tag": "0008_add_statement_totals_to_raw_files",
+      "breakpoints": true
     }
   ]
 }
