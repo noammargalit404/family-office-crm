@@ -490,6 +490,7 @@ export type Database = {
     Views: {
       current_positions: {
         Row: {
+          account_key: string | null
           admin_id: string | null
           as_of_date: string | null
           asset_key: string | null
