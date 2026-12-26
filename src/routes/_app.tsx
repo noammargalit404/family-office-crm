@@ -4,12 +4,13 @@ import {
 } from "lucide-react";
 import { useEffect } from "react";
 
+import { TwoStepGate } from "@/components/two-step";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
 import { LanguageSwitch, useI18n } from "@/lib/i18n";
 import type { MessageKey } from "@/lib/i18n/en";
 
-// Pathless layout: every page inside src/routes/_app/ requires a signed-in user.
+// Pathless layout: every page inside src/routes/_app/ requires a signed-in user who passed two-step login.
 export const Route = createFileRoute("/_app")({
   component: AppLayout,
 });
@@ -37,6 +38,7 @@ function AppLayout() {
   }
 
   return (
+    <TwoStepGate>
     <div className="flex min-h-screen bg-background text-foreground print:block print:bg-white">
       <aside className="flex w-56 shrink-0 flex-col border-e bg-muted/30 print:hidden">
         <div className="px-4 py-4 text-sm font-semibold">{t("app.name")}</div>
@@ -64,6 +66,7 @@ function AppLayout() {
         {roles.length === 0 ? <NoRole /> : <Outlet />}
       </main>
     </div>
+    </TwoStepGate>
   );
 }
 
