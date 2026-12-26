@@ -51,7 +51,7 @@ export function toFraction(v: unknown): number | null {
   }
   const n = toNumber(v);
   if (n === null) return null;
-  if (String(v).includes("%")) return n / 100;
+  if (String(v).includes("%")) return Number((n / 100).toPrecision(12));
   return Math.abs(n) > 1 ? n / 100 : n;
 }
 
@@ -169,14 +169,15 @@ export function validateRecord(raw: Record<string, unknown>, defaults: { confide
 const ALIASES: Record<string, string[]> = {
   investor_name: ["investor", "investor name", "client", "client name", "account holder", "holder", "shareholder",
     "partner", "limited partner", "lp", "lp name", "beneficiary", "owner",
-    "לקוח", "שם לקוח", "שם משקיע", "משקיע", "בעל חשבון", "שם בעל החשבון"],
+    "לקוח", "שם לקוח", "שם משקיע", "משקיע", "בעל חשבון", "בעל החשבון", "שם בעל החשבון"],
   fund_name: ["fund", "fund name", "security", "security name", "instrument", "instrument name", "description",
-    "asset", "asset name", "holding", "investment", "name", "שם נכס", "שם קרן", "קרן", "נייר ערך", "שם נייר", "שם נייר ערך"],
+    "asset", "asset name", "holding", "investment", "name", "שם נכס", "שם קרן", "קרן", "נייר ערך", "שם נייר", "שם נייר ערך",
+    "שם נייר הערך", "שם המוצר", "שם אגרת החוב", "שם הקרן", "שם הפיקדון", "שם הקרן הפיקדון", "product name", "bond name", "fund structure"],
   isin: ["isin", "isin code", "קוד isin", "מספר נייר", "מס נייר"],
   admin_id: ["administrator id", "admin id", "investor id", "account", "account number", "account no", "מספר חשבון"],
-  currency: ["currency", "ccy", "cur", "מטבע"],
+  currency: ["currency", "ccy", "cur", "base currency", "reporting currency", "מטבע", "מטבע דוח", "מטבע הדוח"],
   as_of_date: ["as of", "as of date", "valuation date", "statement date", "date", "nav date", "period end",
-    "report date", "תאריך", "תאריך שערוך", "תאריך דוח", "תאריך ערך"],
+    "report date", "statement period", "תאריך", "תאריך שערוך", "תאריך דוח", "תאריך הדוח", "תאריך ערך"],
   nav: ["nav", "value", "market value", "valuation", "current value", "fair value", "ending balance", "closing balance",
     "capital account", "ending capital", "net asset value", "שווי", "שווי שוק", "שווי נקי", "שווי אחזקה", "יתרה"],
   contributions_period: ["contributions period", "contributions", "capital called", "contributions this period", "capital calls"],
@@ -190,14 +191,14 @@ const ALIASES: Record<string, string[]> = {
   distributions_cumulative: ["distributions cumulative", "cumulative distributions", "total distributions", "distributions to date",
     "income received", "total income", "coupons received", "dividends received", "הכנסות שהתקבלו", "קופונים שהתקבלו"],
   unfunded_commitment: ["unfunded commitment", "unfunded", "remaining commitment", "uncalled commitment", "uncalled capital"],
-  quantity: ["quantity", "qty", "units", "shares", "nominal", "nominal value", "holdings quantity", "כמות", "יחידות",
+  quantity: ["quantity", "qty", "units", "shares", "units shares", "nominal", "nominal value", "holdings quantity", "כמות", "יחידות",
     "כמות יחידות", "ערך נקוב", "ע נ"],
-  unit_price: ["price", "unit price", "last price", "market price", "closing price", "nav per unit", "שער", "מחיר",
+  unit_price: ["price", "unit price", "last price", "market price", "closing price", "nav per unit", "nav price", "שער", "מחיר",
     "שער אחרון", "שער נוכחי", "מחיר ליחידה"],
   stated_gain: ["gain loss", "gain/loss", "unrealized gain", "unrealised gain", "unrealized gain loss", "unrealized p l",
-    "profit loss", "p l", "pnl", "רווח הפסד", "רווח/הפסד", "רווח והפסד", "רווח / הפסד", "רווח"],
+    "profit loss", "p l", "pnl", "רווח הפסד", "רווח/הפסד", "רווח והפסד", "רווח / הפסד", "רווח", "רווח הפסד צבור"],
   stated_return: ["return", "return %", "% return", "performance", "total return", "change %", "% change",
-    "תשואה", "תשואה %", "% תשואה", "שינוי %", "% שינוי", "תשואה מצטברת"],
+    "תשואה", "תשואה %", "% תשואה", "שינוי %", "% שינוי", "תשואה מצטברת", "תשואה משוקללת"],
   asset_class: ["asset class", "type", "instrument type", "security type", "asset type", "סוג נכס", "סוג", "סוג נייר"],
 };
 
@@ -205,14 +206,18 @@ const norm = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^\p{L}\p{N}
 const LOOKUP = new Map<string, string>();
 for (const [field, names] of Object.entries(ALIASES)) for (const n of names) LOOKUP.set(norm(n), field);
 
+/** The field a column title or label stands for. A currency in the title, as in "Market Value (USD)", is ignored. */
+export const fieldOf = (title: unknown): string | null =>
+  LOOKUP.get(norm(title)) ?? LOOKUP.get(norm(String(title ?? "").replace(/\(?\b(ILS|NIS|USD|EUR|GBP)\b\)?|ש["״]ח/g, ""))) ?? null;
+
 export function mapAssetClass(text: unknown): AssetClass {
   const t = norm(text);
   if (!t) return "unknown";
   if (/structured|autocall|barrier|\bnote\b|מובנ/.test(t)) return "structured_note";
   if (/private|venture|\bpe\b|\bvc\b|real estate|closed|alternative|נדל|פרטי|הון סיכון/.test(t)) return "fund_closed";
-  if (/cash|deposit|money market|מזומן|פיקדון|עו"ש|עוש/.test(t)) return "cash";
+  if (/cash|deposit|money market|מזומנ|מזומן|פיקדונ|פיקדון|עו"ש|עוש/.test(t)) return "cash";
   if (/bond|gov|corporate|treasury|debenture|אג|אגח|אג"ח/.test(t)) return "bond";
-  if (/fund|etf|equity|stock|share|קרן|מניה|מניות|תעודת סל/.test(t)) return "fund_open";
+  if (/fund|etf|equity|stock|share|קרן|קרנות|מניה|מניות|תעודת סל/.test(t)) return "fund_open";
   return "unknown";
 }
 

@@ -33,7 +33,7 @@ function fakeDb(tables: Record<string, Row[]>, csv: string) {
     };
     return q;
   };
-  const storage = { from: () => ({ download: () => Promise.resolve({ data: new Blob([csv]), error: null }) }) };
+  const storage = { from: () => ({ download: () => Promise.resolve({ data: { arrayBuffer: () => Promise.resolve(new TextEncoder().encode(csv).buffer) }, error: null }) }) };
   return { from, storage } as unknown as Parameters<typeof readRawFile>[0];
 }
 
