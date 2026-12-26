@@ -1,6 +1,7 @@
 // Server only: reads one stored file into holdings_records for ops review.
-// CSV/Excel with recognizable columns are read directly; PDFs and unfamiliar layouts go to the
-// AI model through Lovable's AI gateway. Every value is validated; nothing is guessed.
+// PDF, Excel and CSV are read inside the app by fixed rules (statement-layout.ts, extraction.ts).
+// Outside AI is off: a file goes to the AI gateway only when the server setting AI_READING is "on"
+// and the rules don't know its layout. Every value is validated; nothing is guessed.
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Database, Json } from "@/integrations/supabase/types";
@@ -13,6 +14,8 @@ import { normalizeName } from "@/lib/names";
 import { previousApproved } from "@/lib/previous-value";
 import { jumpFlag } from "@/lib/review-rules";
 import { investedScope, valueScope } from "@/lib/review-scope";
+import { pdfPages } from "@/lib/pdf-text.server";
+import { pagesToRows, parseStatement } from "@/lib/statement-layout";
 import { readXlsx, type Cell } from "@/lib/xlsx";
 import { linkMap, rawHoldingKey } from "@/lib/holding-links";
 import { parseTotals, type StatementTotal } from "@/lib/statement-totals";
@@ -24,7 +27,15 @@ const AI_MODEL = "google/gemini-3.8-flash";
 const MAX_AI_BYTES = 20 * 1024 * 1024;
 const STRUCTURED_NOTE_WORDS = /barrier|autocall|auto-call|reverse convertible|(equity|index)[- ]linked|yield note|structured|\bnote\b/i;
 
-export type ReadResult = { rawFileId: string; filename: string; ok: boolean; records: number; method?: "table" | "ai"; error?: string };
+export type ReadResult = { rawFileId: string; filename: string; ok: boolean; records: number; method?: "table" | "ai"; error?: string; code?: ReadErrorCode };
+
+/** Reasons the app itself can explain (translated in the inbox). */
+export type ReadErrorCode = "layout_unknown" | "scanned";
+class ReadError extends Error {
+  constructor(readonly code: ReadErrorCode, message: string) { super(message); }
+}
+const aiAllowed = () => process.env["AI_READING"] === "on";
+const layoutUnknown = () => new ReadError("layout_unknown", "The app doesn't know this file's layout yet. Nothing was sent to outside AI.");
 
 // ---------------- AI ----------------
 
@@ -178,6 +189,14 @@ async function extract(filename: string, bytes: Uint8Array, isBankFeed: boolean,
   const ask = totalsOnly ? "Return the printed totals." : "Extract every holding record.";
   if (lower.endsWith(".pdf")) {
     if (bytes.length > MAX_AI_BYTES) throw new Error("PDF is too large to read (over 20 MB)");
+    // The PDF library takes over the bytes it is given, so it gets a copy.
+    const pages = await pdfPages(bytes.slice());
+    const scanned = pages.every((p) => p.length === 0);
+    const read = parseStatement(pagesToRows(pages));
+    if (read.records.length) return { method: "table", records: read.records, totals: read.totals };
+    if (!aiAllowed()) {
+      throw scanned ? new ReadError("scanned", "This PDF is a scanned picture without text. Nothing was sent to outside AI.") : layoutUnknown();
+    }
     return {
       method: "ai",
       ...(await callAi([
@@ -192,8 +211,13 @@ async function extract(filename: string, bytes: Uint8Array, isBankFeed: boolean,
   else if (lower.endsWith(".xls")) throw new Error("Old .xls format can't be read. Save it as .xlsx and upload again.");
   else throw new Error("Unsupported file type");
 
+  // A report with several tables (stocks, bonds, notes...); a plain list has one.
+  const statement = parseStatement(rows);
+  if (statement.tables > 1 && statement.records.length) return { method: "table", records: statement.records, totals: statement.totals };
   const table = parseStatementTable(rows, isBankFeed);
   if (table.length) return { method: "table", records: table, totals: totalsOfTable(rows, table) };
+  if (statement.records.length) return { method: "table", records: statement.records, totals: statement.totals };
+  if (!aiAllowed()) throw layoutUnknown();
   return {
     method: "ai",
     ...(await callAi([{ type: "text", text: `File name: ${filename}. ${ask} Spreadsheet contents (cells separated by |):\n\n${rowsToText(rows)}` }], totalsOnly)),
@@ -206,7 +230,13 @@ export async function readFileTotals(db: Db, rawFileId: string): Promise<{ total
   if (error) throw error;
   const dl = await db.storage.from("raw-files").download(file.storage_path);
   if (dl.error) throw dl.error;
-  const { totals } = await extract(file.filename, new Uint8Array(await dl.data.arrayBuffer()), file.source === "sanapir", true);
+  let totals: StatementTotal[] = [];
+  try {
+    ({ totals } = await extract(file.filename, new Uint8Array(await dl.data.arrayBuffer()), file.source === "sanapir", true));
+  } catch (e) {
+    // A layout the rules don't know has no totals to compare; it is listed as such instead of being tried again.
+    if (!(e instanceof ReadError)) throw e;
+  }
   const { error: saveError } = await db.from("raw_files").update({ statement_totals: totals as unknown as Json }).eq("id", rawFileId);
   if (saveError) throw saveError;
   return { totals: totals.length };
@@ -452,6 +482,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     result.error = message;
+    if (e instanceof ReadError) result.code = e.code;
     await db.from("raw_files").update({ status: "failed", note: message.slice(0, 300) }).eq("id", rawFileId);
     await db.from("tasks").insert({
       kind: "manual_extraction",

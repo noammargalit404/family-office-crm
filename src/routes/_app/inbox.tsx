@@ -53,7 +53,7 @@ function InboxPage() {
   const [reading, setReading] = useState<string | null>(null);
   const [readLog, setReadLog] = useState<string[]>([]);
 
-  /** Reads files one by one (each AI read can take a while). Without ids: every file not read yet. */
+  /** Reads files one by one (a long file can take a while). Without ids: every file not read yet. */
   async function readFiles(ids?: string[]) {
     let todo = ids;
     if (!todo) {
@@ -71,7 +71,7 @@ function InboxPage() {
         const r = await readFile({ data: { rawFileId: id } });
         log.push(r.ok
           ? t(r.method === "ai" ? "inbox.readOkAi" : "inbox.readOk", { name: r.filename, n: r.records })
-          : t("inbox.readFail", { name: r.filename, error: r.error ?? "" }));
+          : t("inbox.readFail", { name: r.filename, error: r.code ? t(`readError.${r.code}`) : r.error ?? "" }));
       } catch (e) {
         log.push(t("inbox.readFail", { name: f?.filename ?? id, error: e instanceof Error ? e.message : String(e) }));
       }
