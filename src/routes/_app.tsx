@@ -1,6 +1,6 @@
 import { Link, Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
-  ClipboardCheck, FileText, History, Inbox, LogOut, Settings, Users, type LucideIcon,
+  ClipboardCheck, FileText, History, Inbox, LogOut, Settings, UserCog, Users, type LucideIcon,
 } from "lucide-react";
 import { useEffect } from "react";
 
@@ -15,12 +15,13 @@ export const Route = createFileRoute("/_app")({
   component: AppLayout,
 });
 
-const NAV: { to: string; label: MessageKey; icon: LucideIcon }[] = [
+const NAV: { to: string; label: MessageKey; icon: LucideIcon; admin?: true }[] = [
   { to: "/inbox", label: "nav.inbox", icon: Inbox },
   { to: "/review", label: "nav.review", icon: ClipboardCheck },
   { to: "/clients", label: "nav.clients", icon: Users },
   { to: "/reports", label: "nav.reports", icon: FileText },
   { to: "/corrections", label: "nav.corrections", icon: History },
+  { to: "/users", label: "nav.users", icon: UserCog, admin: true },
   { to: "/settings", label: "nav.settings", icon: Settings },
 ];
 
@@ -43,7 +44,7 @@ function AppLayout() {
       <aside className="flex w-56 shrink-0 flex-col border-e bg-muted/30 print:hidden">
         <div className="px-4 py-4 text-sm font-semibold">{t("app.name")}</div>
         <nav className="flex-1 space-y-1 px-2">
-          {NAV.map(({ to, label, icon: Icon }) => (
+          {NAV.filter((n) => !n.admin || roles.includes("admin")).map(({ to, label, icon: Icon }) => (
             <Link key={to} to={to}
               className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
               activeProps={{ className: "bg-accent font-medium text-foreground" }}>
