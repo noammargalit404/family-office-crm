@@ -64,6 +64,13 @@
       "when": 1798208733727,
       "tag": "0008_add_statement_totals_to_raw_files",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798487160774,
+      "tag": "0009_require_two_step_login_for_roles",
+      "breakpoints": true
     }
   ]
 }
