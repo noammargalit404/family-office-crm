@@ -25,7 +25,6 @@ function SettingsPage() {
       <h2 className="mt-8 text-base font-semibold">{t("settings.language")}</h2>
       <p className="mt-1 text-sm text-muted-foreground">{t("settings.languageHint")}</p>
       <LanguageSwitch className="mt-2 text-sm" />
-      <p className="mt-8 text-sm text-muted-foreground">{t("settings.later")}</p>
     </PagePlaceholder>
   );
 }

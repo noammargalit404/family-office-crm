@@ -16,6 +16,7 @@ import { Route as AppCorrectionsRouteImport } from './routes/_app/corrections'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppReviewRouteImport } from './routes/_app/review'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AppUsersRouteImport } from './routes/_app/users'
 import { Route as AppClientsIndexRouteImport } from './routes/_app/clients/index'
 import { Route as AppClientsClientIdRouteImport } from './routes/_app/clients/$clientId'
 import { Route as AppReportsIndexRouteImport } from './routes/_app/reports/index'
@@ -56,6 +57,11 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
+const AppUsersRoute = AppUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppClientsIndexRoute = AppClientsIndexRouteImport.update({
   id: '/clients/',
   path: '/clients/',
@@ -89,6 +95,7 @@ export interface FileRoutesByFullPath {
   '/inbox': typeof AppInboxRoute
   '/review': typeof AppReviewRoute
   '/settings': typeof AppSettingsRoute
+  '/users': typeof AppUsersRoute
   '/clients/$clientId': typeof AppClientsClientIdRoute
   '/reports/$clientId': typeof AppReportsClientIdRoute
   '/clients/': typeof AppClientsIndexRoute
@@ -102,6 +109,7 @@ export interface FileRoutesByTo {
   '/inbox': typeof AppInboxRoute
   '/review': typeof AppReviewRoute
   '/settings': typeof AppSettingsRoute
+  '/users': typeof AppUsersRoute
   '/clients/$clientId': typeof AppClientsClientIdRoute
   '/reports/$clientId': typeof AppReportsClientIdRoute
   '/clients': typeof AppClientsIndexRoute
@@ -117,6 +125,7 @@ export interface FileRoutesById {
   '/_app/inbox': typeof AppInboxRoute
   '/_app/review': typeof AppReviewRoute
   '/_app/settings': typeof AppSettingsRoute
+  '/_app/users': typeof AppUsersRoute
   '/_app/clients/$clientId': typeof AppClientsClientIdRoute
   '/_app/reports/$clientId': typeof AppReportsClientIdRoute
   '/_app/clients/': typeof AppClientsIndexRoute
@@ -132,6 +141,7 @@ export interface FileRouteTypes {
     | '/inbox'
     | '/review'
     | '/settings'
+    | '/users'
     | '/clients/$clientId'
     | '/reports/$clientId'
     | '/clients/'
@@ -145,6 +155,7 @@ export interface FileRouteTypes {
     | '/inbox'
     | '/review'
     | '/settings'
+    | '/users'
     | '/clients/$clientId'
     | '/reports/$clientId'
     | '/clients'
@@ -159,6 +170,7 @@ export interface FileRouteTypes {
     | '/_app/inbox'
     | '/_app/review'
     | '/_app/settings'
+    | '/_app/users'
     | '/_app/clients/$clientId'
     | '/_app/reports/$clientId'
     | '/_app/clients/'
@@ -224,6 +236,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/users': {
+      id: '/_app/users'
+      path: '/users'
+      fullPath: '/users'
+      preLoaderRoute: typeof AppUsersRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/clients/': {
       id: '/_app/clients/'
       path: '/clients'
@@ -267,6 +286,7 @@ interface AppRouteChildren {
   AppInboxRoute: typeof AppInboxRoute
   AppReviewRoute: typeof AppReviewRoute
   AppSettingsRoute: typeof AppSettingsRoute
+  AppUsersRoute: typeof AppUsersRoute
   AppClientsClientIdRoute: typeof AppClientsClientIdRoute
   AppReportsClientIdRoute: typeof AppReportsClientIdRoute
   AppClientsIndexRoute: typeof AppClientsIndexRoute
@@ -278,6 +298,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppInboxRoute: AppInboxRoute,
   AppReviewRoute: AppReviewRoute,
   AppSettingsRoute: AppSettingsRoute,
+  AppUsersRoute: AppUsersRoute,
   AppClientsClientIdRoute: AppClientsClientIdRoute,
   AppReportsClientIdRoute: AppReportsClientIdRoute,
   AppClientsIndexRoute: AppClientsIndexRoute,
