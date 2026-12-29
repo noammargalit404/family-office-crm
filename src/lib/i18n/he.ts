@@ -238,6 +238,8 @@ export const he: Record<MessageKey, string> = {
   "review.approvedSome": "אושרו {n}; {failed} נכשלו: {errors}",
   "review.approvedHint": "החזקות שאושרו, מהחדשה לישנה. פתח החזקה ולחץ \"ביטול אישור\" כדי להחזיר אותה לבדיקה.",
   "review.rejectedHint": "החזקות שנדחו. פתח החזקה ולחץ \"החזרה לבדיקה\" כדי להחזיר אותה לתור.",
+  "review.shown": "מוצגות {n} מתוך {total}",
+  "review.showMore": "הצגת עוד",
   "review.empty": "אין מה לבדוק. אפשר להעלות קובץ או לבדוק מיילים בעמוד הקבצים הנכנסים.",
   "review.emptyView": "אין פריטים בתצוגה הזו.",
   "review.colClient": "לקוח",
