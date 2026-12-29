@@ -74,9 +74,14 @@ export async function readXlsx(data: Uint8Array): Promise<Cell[][]> {
   const rows: Cell[][] = [];
   for (const name of sheets) {
     const xml = dec.decode(files.get(name)!);
-    for (const rm of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    // Cells merged downwards (a client's name beside all of its rows) count for every row they cover.
+    const merged = [...xml.matchAll(/<mergeCell\b[^>]*\bref="([A-Z]+)(\d+):[A-Z]+(\d+)"/g)]
+      .map((m) => ({ col: colIndex(m[1] ?? "A"), from: Number(m[2]), to: Number(m[3]), value: null as Cell })).filter((m) => m.to > m.from);
+    let rowNumber = 0;
+    for (const rm of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+      rowNumber = Number((rm[1] ?? "").match(/\br="(\d+)"/)?.[1] ?? rowNumber + 1);
       const vals = new Map<number, Cell>();
-      for (const cm of (rm[1] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      for (const cm of (rm[2] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const attrs = cm[1] ?? "";
         const inner = cm[2] ?? "";
         const ref = attrs.match(/\br="([A-Z]+)\d+"/)?.[1];
@@ -92,6 +97,10 @@ export async function readXlsx(data: Uint8Array): Promise<Cell[][]> {
         vals.set(colIndex(ref), val);
       }
       if (vals.size) {
+        for (const m of merged) {
+          if (rowNumber === m.from) m.value = vals.get(m.col) ?? null;
+          else if (rowNumber > m.from && rowNumber <= m.to && m.value !== null && !vals.has(m.col)) vals.set(m.col, m.value);
+        }
         const max = Math.max(...vals.keys());
         rows.push(Array.from({ length: max + 1 }, (_, i) => vals.get(i) ?? null));
       }

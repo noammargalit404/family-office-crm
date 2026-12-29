@@ -13,6 +13,7 @@ function fakeDb(tables: Record<string, Row[]>, csv: string) {
     const tests: ((r: Row) => boolean)[] = [];
     let patch: Row | null = null;
     let one = false;
+    let range: [number, number] | null = null;
     const q = {
       select: () => q,
       update: (p: Row) => { patch = p; return q; },
@@ -23,12 +24,13 @@ function fakeDb(tables: Record<string, Row[]>, csv: string) {
       not: (c: string) => { tests.push((r) => r[c] !== null && r[c] !== undefined); return q; },
       order: () => q,
       limit: () => q,
+      range: (a: number, b: number) => { range = [a, Math.min(b, a + 999)]; return q; },
       single: () => { one = true; return q; },
       maybeSingle: () => { one = true; return q; },
       then: (ok: (v: unknown) => unknown) => {
         const rows = (tables[name] ?? []).filter((r) => tests.every((f) => f(r)));
         if (patch) for (const r of rows) Object.assign(r, patch);
-        return Promise.resolve({ data: one ? (rows[0] ?? null) : rows, error: null }).then(ok);
+        return Promise.resolve({ data: one ? (rows[0] ?? null) : range ? rows.slice(range[0], range[1] + 1) : rows.slice(0, 1000), error: null }).then(ok);
       },
     };
     return q;
@@ -55,6 +57,26 @@ const held = (entity_id: string, admin_id: string) => ({ entity_id, admin_id });
 const invested = (entity_id: string) => ({
   stage: "extraction", status: "active", original_value: null, corrected_value: "800",
   scope_key: investedScope({ source: "fund_report", fund_name: "Fund III", entity_id, admin_id: "111" }, "contributions_cumulative"),
+});
+
+describe("a batch file with many clients", () => {
+  it("links 300 clients with 1,500 holdings, their remembered fixes and their previous values", async () => {
+    const people = Array.from({ length: 300 }, (_, i) => `Client Number ${i}`);
+    const file = ["Client,Account number,Security,Market value,Currency,Date",
+      ...people.flatMap((p, i) => Array.from({ length: 5 }, (_, k) => `${p},A-${i},קרן ארוכת שם לדוגמה ${i}-${k},${k === 0 ? 200 : 100},ILS,2026-12-20`))].join("\n");
+    const tables: Record<string, Row[]> = {
+      raw_files: [{ id: "f", filename: "s.csv", source: "fund_report", storage_path: "x", status: "stored" }],
+      holdings_records: [], corrections: [], asset_master: [],
+      entity_aliases: people.map((p, i) => ({ entity_id: `e${i}`, alias_key: normalizeName(p).exactKey, status: "confirmed" })),
+      current_positions: people.flatMap((_, i) => Array.from({ length: 5 }, (__, k) => ({ entity_id: `e${i}`, admin_id: `A-${i}`, isin: null, fund_name: `קרן ארוכת שם לדוגמה ${i}-${k}`, nav: 100, currency: "ILS", as_of_date: "2026-12-01" }))),
+    };
+    const res = await readRawFile(fakeDb(tables, file), "f");
+    expect(res.error).toBeUndefined();
+    const rows = tables["holdings_records"]!;
+    expect(rows).toHaveLength(1500);
+    expect(rows.every((r, n) => r["entity_id"] === `e${Math.floor(n / 5)}`)).toBe(true);
+    expect(rows.filter((r) => (r["flags"] as string[]).includes("nav_jump_+100pct"))).toHaveLength(300);
+  });
 });
 
 describe("two people named David Cohen", () => {

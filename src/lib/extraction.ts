@@ -235,12 +235,24 @@ function findHeader(rows: Cell[][]): number {
  * Reads a statement-style table. Returns [] when no recognizable header row exists
  * (the caller then falls back to AI). Values above the header such as "Investor: X" apply to every row.
  */
-export function parseStatementTable(rows: Cell[][], isBankFeed: boolean): ExtractedRecord[] {
+/** A row label that says "total". "Total Return Fund" or "Total Stock Market ETF" is a holding, not a total. */
+export function isTotalLabel(v: unknown): boolean {
+  const t = norm(v);
+  return /^(sub ?total|grand total|סה כ|סהכ|סך הכל|סיכום ביניים)(\s|$)/.test(t)
+    || /^total(?! (return|world|stock|international|bond market|(us )?market(?! value)))(\s|$)/.test(t);
+}
+
+/** A total row: its amount, and how many holdings stood above it. */
+export type TableTotal = { value: number; after: number };
+
+/** Reads the first table of a list: one holding per row, for one client or for many. */
+export function readTable(rows: Cell[][], isBankFeed: boolean): { records: ExtractedRecord[]; totals: TableTotal[] } {
+  const totals: TableTotal[] = [];
+  const out: ExtractedRecord[] = [];
   const h = findHeader(rows);
-  if (h < 0) return [];
+  const header = h < 0 ? undefined : rows[h];
+  if (!header) return { records: out, totals };
   const cols = new Map<string, number>();
-  const header = rows[h];
-  if (!header) return [];
   header.forEach((c, j) => {
     const f = LOOKUP.get(norm(c));
     if (f && !cols.has(f)) cols.set(f, j);
@@ -254,37 +266,46 @@ export function parseStatementTable(rows: Cell[][], isBankFeed: boolean): Extrac
       if (f && value !== undefined && !(f in meta)) meta[f] = value;
     }
   }
-  const out: ExtractedRecord[] = [];
+  // Lists often print the client only on the first of its rows.
+  let above: { investor_name: Cell; admin_id: Cell } | null = null;
   for (const r of rows.slice(h + 1)) {
     if (!r.length || r.every((c) => c === null || c === "")) {
       if (out.length) break; // end of this table / sheet
       continue;
     }
-    const raw: Record<string, unknown> = { ...meta };
+    const printed: Record<string, Cell> = {};
     for (const [f, j] of cols) {
       const value = r[j];
-      if (value !== null && value !== undefined && value !== "") raw[f] = value;
+      if (value !== null && value !== undefined && value !== "") printed[f] = value;
     }
-    const label = norm(raw["fund_name"] ?? raw["investor_name"] ?? "");
-    if (/^(total|grand total|subtotal|סה כ|סהכ|סך הכל)\b/.test(label)) continue;
-    if (raw["nav"] === undefined && raw["fund_name"] === undefined) continue;
+    const first = r.find((c) => c !== null && c !== "");
+    if (isTotalLabel(first) || isTotalLabel(printed["fund_name"])) {
+      const value = toNumber(printed["nav"]);
+      if (value !== null) totals.push({ value, after: out.length });
+      above = null;
+      continue;
+    }
+    if (printed["nav"] === undefined && printed["fund_name"] === undefined) continue;
+    let fromAbove = false;
+    if (cols.has("investor_name")) {
+      const name = printed["investor_name"];
+      const account = printed["admin_id"];
+      if (name !== undefined) above = { investor_name: name, admin_id: account ?? null };
+      else if (above && (account === undefined || account === above.admin_id)) {
+        printed["investor_name"] = above.investor_name;
+        if (above.admin_id !== null) printed["admin_id"] = above.admin_id;
+        // The account number on the row proves it is the same client; without it ops should look.
+        fromAbove = account === undefined;
+      }
+    }
+    const raw: Record<string, unknown> = { ...meta, ...printed };
     raw["asset_class"] = raw["asset_class"] !== undefined ? mapAssetClass(raw["asset_class"]) : isBankFeed ? "unknown" : "fund_closed";
     raw["source_snippet"] = r.filter((c) => c !== null && c !== "").join(" | ");
-    out.push(validateRecord(raw, { confidence: 1 }));
+    const rec = validateRecord(raw, { confidence: fromAbove ? 0.5 : 1 });
+    if (fromAbove) rec.notes.push("the client isn't printed on this row; taken from the row above");
+    out.push(rec);
   }
-  return out;
+  return { records: out, totals };
 }
 
-/** The total a table prints for its value column (the last "Total" row under the first table), or null. */
-export function tableTotal(rows: Cell[][]): number | null {
-  const h = findHeader(rows);
-  const col = h < 0 ? -1 : (rows[h] ?? []).findIndex((c) => LOOKUP.get(norm(c)) === "nav");
-  if (col < 0) return null;
-  let total: number | null = null;
-  for (const r of rows.slice(h + 1)) {
-    const label = norm(r.find((c) => c !== null && c !== "") ?? "");
-    if (/^(subtotal)\b/.test(label)) continue;
-    if (/^(total|grand total)\b/.test(label) || /^(סה כ|סהכ|סך הכל)(\s|$)/.test(label)) total = toNumber(r[col]) ?? total;
-  }
-  return total;
-}
+export const parseStatementTable = (rows: Cell[][], isBankFeed: boolean): ExtractedRecord[] => readTable(rows, isBankFeed).records;

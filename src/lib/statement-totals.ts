@@ -1,6 +1,6 @@
 // Totals that a statement prints about itself, and the check of those totals against what was approved.
 import { accountKey } from "./client-match";
-import { ASSET_CLASSES, toNumber, type AssetClass } from "./extraction";
+import { ASSET_CLASSES, toNumber, type AssetClass, type ExtractedRecord, type TableTotal } from "./extraction";
 import { normalizeName } from "./names";
 
 export type StatementGroup = { name: string; asset_class: AssetClass; value: number | null; gain: number | null; return: number | null };
@@ -133,4 +133,37 @@ export function newestStatements(files: TotalsFile[]): NewestStatement[] {
     });
   }
   return [...best.values()];
+}
+
+/**
+ * Totals printed inside a list. A total after the rows of one client is that client's; a total over several clients
+ * checks the whole list. When a total doesn't match the rows above it, those rows are marked for ops.
+ */
+export function totalsOfList(records: ExtractedRecord[], totals: TableTotal[]): StatementTotal[] {
+  const who = (r: ExtractedRecord) => `${accountKey(r.admin_id) ?? r.investor_name ?? ""}|${r.currency ?? ""}`;
+  const out: StatementTotal[] = [];
+  let from = 0;
+  for (const t of totals) {
+    // No new rows since the last total: this one is about everything above it.
+    const start = t.after > from ? from : 0;
+    let part = records.slice(start, t.after);
+    const add = (l: ExtractedRecord[]) => l.reduce((a, r) => a + (r.nav ?? 0), 0);
+    // "Client totals, then a grand total" can also end with one last client without a total of its own.
+    if (start > 0 && Math.abs(add(part) - t.value) > tolerance(t.value) && Math.abs(add(records.slice(0, t.after)) - t.value) <= tolerance(t.value)) {
+      part = records.slice(0, t.after);
+    }
+    from = t.after;
+    const first = part[0];
+    if (!first || new Set(part.map((r) => r.currency)).size > 1) continue;
+    if (Math.abs(add(part) - t.value) > tolerance(t.value)) {
+      for (const r of part) { r.confidence = Math.min(r.confidence, 0.5); r.notes.push(`the holdings read add up to ${add(part)}, the file prints ${t.value}`); }
+    }
+    if (part.some((r) => who(r) !== who(first))) continue;
+    const dates = part.map((r) => r.as_of_date).filter((d): d is string => !!d).sort();
+    const entry = { investor_name: first.investor_name, account: first.admin_id, currency: first.currency, as_of_date: dates.at(-1) ?? null, total: t.value, groups: [] };
+    // The same client can have a subtotal and then the file's total; the later one counts.
+    const same = out.findIndex((x) => x.investor_name === entry.investor_name && accountKey(x.account) === accountKey(entry.account) && x.currency === entry.currency);
+    if (same >= 0) out[same] = entry; else out.push(entry);
+  }
+  return out;
 }

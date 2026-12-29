@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { supabase } from "@/integrations/supabase/client";
+import { allPages } from "@/lib/db-pages";
 import { useAuth } from "@/lib/auth";
 import { flagLabel } from "@/lib/flags";
 import { LANGUAGES, useI18n } from "@/lib/i18n";
@@ -28,6 +29,9 @@ function money(n: number | null, ccy: string | null, locale: string) {
   return `${n.toLocaleString(locale, { maximumFractionDigits: 2 })}${ccy ? ` ${ccy}` : ""}`;
 }
 
+/** Rows drawn at a time; the counts, the search and "approve all" always cover everything. */
+const SHOW = 200;
+
 function ReviewPage() {
   const { canWrite } = useAuth();
   const { t, lang, date } = useI18n();
@@ -37,12 +41,13 @@ function ReviewPage() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [filter, setFilter] = useState<Filter>("attention");
   const [openId, setOpenId] = useState<string | null>(null);
+  const [shown, setShown] = useState(SHOW);
   const [bulk, setBulk] = useState<string | null>(null);
 
   const records = useQuery({
     queryKey: ["holdings_records", "queue"],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const data = await allPages((from, to) => supabase
         .from("holdings_records")
         .select(
           "id, source, investor_name, entity_id, fund_name, isin, admin_id, currency, as_of_date, nav, extracted_nav, unfunded_commitment, " +
@@ -51,9 +56,8 @@ function ReviewPage() {
             "entities(display_name), raw_files(filename)",
         )
         .in("status", ["pending_ops_review", "flagged"])
-        .order("created_at", { ascending: false })
-        .limit(500);
-      if (error) throw error;
+        .order("created_at", { ascending: false }).order("id")
+        .range(from, to));
       return data as unknown as (PanelRecord & { created_at: string })[];
     },
   });
@@ -193,7 +197,7 @@ function ReviewPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((r) => (
+              {rows.slice(0, shown).map((r) => (
                 <TableRow key={r.id} className="cursor-pointer align-top" onClick={() => setOpenId(r.id)}
                   tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") setOpenId(r.id); }}>
                   <TableCell className="max-w-48">
@@ -227,6 +231,12 @@ function ReviewPage() {
               ))}
             </TableBody>
           </Table>
+          {rows.length > shown && (
+            <div className="flex items-center justify-center gap-3 border-t p-3 text-sm">
+              <span className="text-muted-foreground">{t("review.shown", { n: shown, total: rows.length })}</span>
+              <Button size="sm" variant="outline" onClick={() => setShown(shown + SHOW)}>{t("review.showMore")}</Button>
+            </div>
+          )}
         </div>
       )}
 

@@ -7,18 +7,19 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
 import { decodeText, parseCsv } from "@/lib/csv";
 import {
-  ASSET_CLASSES, validateRecord, parseStatementTable, tableTotal, type AssetClass, type ExtractedRecord,
+  ASSET_CLASSES, validateRecord, readTable, type AssetClass, type ExtractedRecord,
 } from "@/lib/extraction";
 import { MATCH_FLAGS, accountKey, decideClient, notAccountScope } from "@/lib/client-match";
 import { normalizeName } from "@/lib/names";
-import { previousApproved } from "@/lib/previous-value";
+import { allPages, forKeys } from "@/lib/db-pages";
+import { pickPrevious } from "@/lib/previous-value";
 import { jumpFlag } from "@/lib/review-rules";
 import { investedScope, valueScope } from "@/lib/review-scope";
 import { pdfPages } from "@/lib/pdf-text.server";
 import { pagesToRows, parseStatement } from "@/lib/statement-layout";
 import { readXlsx, type Cell } from "@/lib/xlsx";
 import { linkMap, rawHoldingKey } from "@/lib/holding-links";
-import { parseTotals, type StatementTotal } from "@/lib/statement-totals";
+import { parseTotals, totalsOfList, type StatementTotal } from "@/lib/statement-totals";
 
 type Db = SupabaseClient<Database>;
 
@@ -173,17 +174,6 @@ function rowsToText(rows: Cell[][]): string {
 
 // ---------------- reading ----------------
 
-/** A table's own total, when the table is about one client account. */
-function totalsOfTable(rows: Cell[][], records: ExtractedRecord[]): StatementTotal[] {
-  const total = tableTotal(rows);
-  const first = records[0];
-  if (total === null || !first) return [];
-  const who = (r: ExtractedRecord) => `${r.investor_name ?? ""}|${accountKey(r.admin_id) ?? ""}|${r.currency ?? ""}`;
-  if (records.some((r) => who(r) !== who(first))) return [];
-  const dates = records.map((r) => r.as_of_date).filter((d): d is string => !!d).sort();
-  return [{ investor_name: first.investor_name, account: first.admin_id, currency: first.currency, as_of_date: dates.at(-1) ?? null, total, groups: [] }];
-}
-
 async function extract(filename: string, bytes: Uint8Array, isBankFeed: boolean, totalsOnly = false): Promise<AiAnswer & { method: "table" | "ai" }> {
   const lower = filename.toLowerCase();
   const ask = totalsOnly ? "Return the printed totals." : "Extract every holding record.";
@@ -214,8 +204,9 @@ async function extract(filename: string, bytes: Uint8Array, isBankFeed: boolean,
   // A report with several tables (stocks, bonds, notes...); a plain list has one.
   const statement = parseStatement(rows);
   if (statement.tables > 1 && statement.records.length) return { method: "table", records: statement.records, totals: statement.totals };
-  const table = parseStatementTable(rows, isBankFeed);
-  if (table.length) return { method: "table", records: table, totals: totalsOfTable(rows, table) };
+  // Empty lines inside a CSV list don't end it. (In Excel an empty row here means the next sheet.)
+  const list = readTable(/\.[ct]sv$/.test(lower) ? rows.filter((r) => r.some((c) => c !== null && c !== "")) : rows, isBankFeed);
+  if (list.records.length) return { method: "table", records: list.records, totals: totalsOfList(list.records, list.totals) };
   if (statement.records.length) return { method: "table", records: statement.records, totals: statement.totals };
   if (!aiAllowed()) throw layoutUnknown();
   return {
@@ -248,48 +239,58 @@ function staleAfterDays(source: string): number {
 
 /**
  * Matches statements to clients by confirmed name plus account number (rules in client-match.ts).
- * Answers are kept for the whole file, so each name + account is looked up once.
+ * Everything is loaded for the whole file at once, so a file with hundreds of clients needs few requests.
  */
-function clientMatcher(db: Db) {
-  const cache = new Map<string, ReturnType<typeof decideClient>>();
-  return async (investor: string | null, adminId: string | null): Promise<ReturnType<typeof decideClient>> => {
-    if (!investor) return { entityId: null, reason: "unknown" };
-    const nameKey = normalizeName(investor).exactKey;
-    const account = accountKey(adminId);
-    const cacheKey = `${nameKey}#${account ?? ""}`;
-    const hit = cache.get(cacheKey);
-    if (hit) return hit;
-
-    const { data: aliases, error } = await db
-      .from("entity_aliases").select("entity_id").eq("alias_key", nameKey).eq("status", "confirmed");
-    if (error) throw error;
-    const candidates: string[] = Array.from(new Set<string>(aliases.map((d) => String(d.entity_id))));
-    const accountsOf = new Map<string, Set<string>>();
-    const notThese = new Set<string>();
-    const add = (id: string, key: string | null) => {
-      if (key) accountsOf.set(id, (accountsOf.get(id) ?? new Set<string>()).add(key));
-    };
-    if (candidates.length && account) {
-      const { data: held, error: heldErr } = await db.from("current_positions").select("entity_id, admin_id").in("entity_id", candidates);
-      if (heldErr) throw heldErr;
-      for (const h of held) if (h.entity_id) add(String(h.entity_id), accountKey(h.admin_id === null ? null : String(h.admin_id)));
-      const { data: decided, error: decErr } = await db.from("corrections").select("scope_key, corrected_value")
-        .eq("stage", "entity_match").eq("status", "active").in("corrected_value", candidates);
-      if (decErr) throw decErr;
-      for (const d of decided) {
-        const scope = String(d.scope_key);
-        if (scope.startsWith("account:")) add(String(d.corrected_value), scope.slice("account:".length));
-      }
-      const { data: no, error: noErr } = await db.from("corrections").select("scope_key")
-        .eq("stage", "entity_match").eq("status", "active").in("scope_key", candidates.map((id) => notAccountScope(account, id)));
-      if (noErr) throw noErr;
-      const refused = new Set(no.map((n) => String(n.scope_key)));
-      for (const id of candidates) if (refused.has(notAccountScope(account, id))) notThese.add(id);
-    }
-    const result = decideClient({ candidates, account, accountsOf, notThese });
-    cache.set(cacheKey, result);
-    return result;
+async function matchClients(db: Db, records: ExtractedRecord[]) {
+  const nameKeyOf = (r: ExtractedRecord) => (r.investor_name ? normalizeName(r.investor_name).exactKey : null);
+  const named = [...new Set(records.map(nameKeyOf).filter((k): k is string => !!k))];
+  const aliases = await forKeys(named, (part) => allPages((a, b) => db
+    .from("entity_aliases").select("entity_id, alias_key").in("alias_key", part).eq("status", "confirmed").order("id").range(a, b)));
+  const candidatesOf = new Map<string, string[]>();
+  for (const a of aliases) {
+    const l = candidatesOf.get(a.alias_key) ?? [];
+    if (!l.includes(a.entity_id)) l.push(a.entity_id);
+    candidatesOf.set(a.alias_key, l);
+  }
+  const ids = [...new Set([...candidatesOf.values()].flat())];
+  // What these clients hold today: tells their accounts apart, and gives the previous values.
+  const positions = await forKeys(ids, (part) => allPages((a, b) => db.from("current_positions")
+    .select("entity_id, admin_id, isin, fund_name, nav, currency, as_of_date").in("entity_id", part).order("id").range(a, b)));
+  const accountsOf = new Map<string, Set<string>>();
+  const add = (id: string, key: string | null) => {
+    if (key) accountsOf.set(id, (accountsOf.get(id) ?? new Set<string>()).add(key));
   };
+  for (const h of positions) if (h.entity_id) add(h.entity_id, accountKey(h.admin_id));
+  const decided = await forKeys(ids, (part) => allPages((a, b) => db.from("corrections").select("scope_key, corrected_value")
+    .eq("stage", "entity_match").eq("status", "active").in("corrected_value", part).order("id").range(a, b)));
+  for (const d of decided) if (d.scope_key.startsWith("account:")) add(String(d.corrected_value), d.scope_key.slice("account:".length));
+
+  const pairs = records.flatMap((r) => {
+    const account = accountKey(r.admin_id);
+    return account ? (candidatesOf.get(nameKeyOf(r) ?? "") ?? []).map((id) => notAccountScope(account, id)) : [];
+  });
+  const refused = new Set((await forKeys(pairs, (part) => allPages((a, b) => db.from("corrections").select("scope_key")
+    .eq("stage", "entity_match").eq("status", "active").in("scope_key", part).order("id").range(a, b)))).map((n) => n.scope_key));
+
+  const matches = records.map((r): ReturnType<typeof decideClient> => {
+    const nameKey = nameKeyOf(r);
+    if (!nameKey) return { entityId: null, reason: "unknown" };
+    const candidates = candidatesOf.get(nameKey) ?? [];
+    const account = accountKey(r.admin_id);
+    const notThese = new Set(account ? candidates.filter((id) => refused.has(notAccountScope(account, id))) : []);
+    return decideClient({ candidates, account, accountsOf: account ? accountsOf : new Map(), notThese });
+  });
+
+  const byHolding = new Map<string, typeof positions>();
+  const holdingKeys = (h: { isin: string | null; fund_name: string | null }) => [h.isin ? `isin:${h.isin}` : null, h.fund_name ? `name:${h.fund_name}` : null];
+  for (const h of [...positions].sort((a, b) => (b.as_of_date ?? "").localeCompare(a.as_of_date ?? ""))) {
+    for (const k of holdingKeys(h)) if (k && h.nav !== null) byHolding.set(`${h.entity_id}|${k}`, [...(byHolding.get(`${h.entity_id}|${k}`) ?? []), h]);
+  }
+  const previous = (entityId: string, r: ExtractedRecord) => {
+    const key = holdingKeys(r).find(Boolean);
+    return key ? pickPrevious(byHolding.get(`${entityId}|${key}`) ?? [], r.admin_id) : null;
+  };
+  return { matches, previous };
 }
 
 /** Reads up to `limit` files that are stored but not read yet, oldest first. Used by the hourly job. */
@@ -329,8 +330,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
     const isins = [...new Set(records.map((r) => r.isin).filter((x): x is string => !!x))];
     const locked = new Map<string, AssetClass>();
     if (isins.length) {
-      const { data: am, error: amErr } = await db.from("asset_master").select("isin, asset_class, locked").in("isin", isins);
-      if (amErr) throw amErr;
+      const am = await forKeys(isins, (part) => allPages((a, b) => db.from("asset_master").select("isin, asset_class, locked").in("isin", part).order("isin").range(a, b)));
       for (const a of am) if (a.locked) locked.set(a.isin, a.asset_class);
     }
 
@@ -338,14 +338,12 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
     const byName = new Map<string, AssetClass>();
     const nameKeys = [...new Set(records.filter((r) => !r.isin).map((r) => rawHoldingKey(r)).filter((k): k is string => !!k))];
     if (nameKeys.length) {
-      const { data: lk, error: lkErr } = await db.from("corrections").select("scope_key, corrected_value")
-        .eq("stage", "dedup").eq("status", "active").in("scope_key", nameKeys.map((k) => `holding:${k}`));
-      if (lkErr) throw lkErr;
+      const lk = await forKeys(nameKeys.map((k) => `holding:${k}`), (part) => allPages((a, b) => db.from("corrections").select("scope_key, corrected_value")
+        .eq("stage", "dedup").eq("status", "active").in("scope_key", part).order("id").range(a, b)));
       const links = linkMap(lk);
       const lookFor = [...new Set(nameKeys.flatMap((k) => [k, links.get(k) ?? k]))];
-      const { data: tc, error: tcErr } = await db.from("corrections").select("scope_key, corrected_value")
-        .eq("stage", "classification").eq("status", "active").in("scope_key", lookFor);
-      if (tcErr) throw tcErr;
+      const tc = await forKeys(lookFor, (part) => allPages((a, b) => db.from("corrections").select("scope_key, corrected_value")
+        .eq("stage", "classification").eq("status", "active").in("scope_key", part).order("id").range(a, b)));
       const typeOf = new Map<string, string>(tc.map((c) => [String(c.scope_key), String(c.corrected_value ?? "")]));
       for (const k of nameKeys) {
         const t = typeOf.get(k) ?? typeOf.get(links.get(k) ?? "");
@@ -355,9 +353,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
 
     // Remembered manual fixes: same source + holding + same wrong value => apply the fix.
     // The amount invested / paid back is remembered per client, so clients are matched first.
-    const match = clientMatcher(db);
-    const matches: Awaited<ReturnType<typeof match>>[] = [];
-    for (const r of records) matches.push(await match(r.investor_name, r.admin_id));
+    const { matches, previous } = await matchClients(db, records);
     const investedKey = (r: ExtractedRecord, entityId: string | null, f: "contributions_cumulative" | "distributions_cumulative") =>
       investedScope({ source: file.source, fund_name: r.fund_name, entity_id: entityId, admin_id: r.admin_id }, f);
     const scopes = records.flatMap((r, i) => [
@@ -366,13 +362,9 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
         .map((f) => investedKey(r, matches[i]?.entityId ?? null, f)).filter((k): k is string => k !== null),
     ]);
     const fixes = new Map<string, { original_value: string | null; corrected_value: string | null }>();
-    if (scopes.length) {
-      const { data: fx, error: fxErr } = await db.from("corrections")
-        .select("scope_key, original_value, corrected_value").eq("stage", "extraction").eq("status", "active")
-        .in("scope_key", [...new Set(scopes)]);
-      if (fxErr) throw fxErr;
-      for (const f of fx) fixes.set(f.scope_key, f);
-    }
+    for (const f of await forKeys(scopes, (part) => allPages((a, b) => db.from("corrections")
+      .select("scope_key, original_value, corrected_value").eq("stage", "extraction").eq("status", "active")
+      .in("scope_key", part).order("id").range(a, b)))) fixes.set(f.scope_key, f);
 
     const rows = [];
     for (const [i, r] of records.entries()) {
@@ -435,8 +427,7 @@ export async function readRawFile(db: Db, rawFileId: string): Promise<ReadResult
       if (r.confidence < 0.8) flags.push(`low_confidence_${r.confidence.toFixed(2)}`);
       if (!r.currency) flags.push("missing_currency");
       if (entityId && r.nav !== null) {
-        const prev = await previousApproved(db, { entity_id: entityId, isin: r.isin, fund_name: r.fund_name, admin_id: r.admin_id });
-        const j = jumpFlag(r.nav, r.currency, prev);
+        const j = jumpFlag(r.nav, r.currency, previous(entityId, r));
         if (j) flags.push(j);
       }
       rows.push({

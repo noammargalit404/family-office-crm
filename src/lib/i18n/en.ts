@@ -237,6 +237,8 @@ export const en = {
   "review.approvedSome": "Approved {n}; {failed} failed: {errors}",
   "review.approvedHint": "Approved holdings, newest first. Open one and click Undo approval to send it back to review.",
   "review.rejectedHint": "Rejected holdings. Open one and click Restore to send it back to review.",
+  "review.shown": "Showing {n} of {total}",
+  "review.showMore": "Show more",
   "review.empty": "Nothing to review. Upload a file or check email in the Inbox.",
   "review.emptyView": "Nothing in this view.",
   "review.colClient": "Client",

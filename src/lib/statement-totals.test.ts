@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { tableTotal } from "./extraction";
-import { canCompare, checkStatement, newestStatements, parseTotals, rowsOfTotal, type CheckRow } from "./statement-totals";
+import { isTotalLabel, readTable } from "./extraction";
+import { totalsOfList, canCompare, checkStatement, newestStatements, parseTotals, rowsOfTotal, type CheckRow } from "./statement-totals";
 
 const row = (fund_name: string, nav: number, status: string, o: Partial<CheckRow> = {}): CheckRow =>
   ({ id: `${fund_name}-${status}-${nav}`, investor_name: "דוד כהן", admin_id: "408-1", fund_name, isin: null, currency: "ILS", nav, extracted_nav: nav, status, notes: [], ...o });
@@ -61,7 +61,34 @@ describe("totals", () => {
   });
   it("reads a table's own total row", () => {
     const h = ["נייר ערך", "שווי שוק", "מטבע"];
-    expect(tableTotal([h, ["א", 100, "ILS"], ["ב", 200, "ILS"], ["סה\"כ", 300, "ILS"]])).toBe(300);
-    expect(tableTotal([h, ["א", 100, "ILS"]])).toBeNull();
+    const total = (rows: (string | number)[][]) => { const x = readTable([h, ...rows], false); return totalsOfList(x.records, x.totals)[0]?.total; };
+    expect(total([["א", 100, "ILS"], ["ב", 200, "ILS"], ["סה\"כ", 300, "ILS"]])).toBe(300);
+    expect(total([["א", 100, "ILS"]])).toBeUndefined();
+  });
+});
+
+describe("a list with many clients", () => {
+  const H = ["שם לקוח", "מספר חשבון", "שם נייר", "שווי שוק", "מטבע"];
+  const read = (...rows: (string | number | null)[][]) => { const x = readTable([H, ...rows], false); return { ...x, checks: totalsOfList(x.records, x.totals) }; };
+  it("doesn't take Hebrew totals for holdings, and keeps each client's own total", () => {
+    const r = read(["דנה", "1", "אלביט", 100, "ILS"], ["דנה", "1", "אפל", 200, "ILS"], ['סה"כ דנה', null, null, 300, null],
+      ["רון", "2", "לאומי", 400, "ILS"], ['סה"כ רון', null, null, 400, null], ['סה"כ', null, null, 700, null]);
+    expect(r.records.map((x) => x.nav)).toEqual([100, 200, 400]);
+    expect(r.checks.map((c) => [c.investor_name, c.total])).toEqual([["דנה", 300], ["רון", 400]]);
+    expect(r.records.every((x) => x.confidence === 1)).toBe(true);
+  });
+  it("marks the rows when a total doesn't match", () => {
+    const r = read(["דנה", "1", "אלביט", 100, "ILS"], ["רון", "2", "לאומי", 400, "ILS"], ['סה"כ', null, null, 900, null]);
+    expect(r.records.map((x) => x.confidence)).toEqual([0.5, 0.5]);
+    expect(r.checks).toEqual([]);
+  });
+  it("takes the client from the row above, and says so unless the account proves it", () => {
+    const r = read(["דנה", "1", "אלביט", 100, "ILS"], [null, null, "אפל", 200, "ILS"], [null, "1", "גוגל", 5, "ILS"], [null, "9", "אחר", 7, "ILS"], ["רון", null, "לאומי", 400, "ILS"], [null, null, "בזק", 1, "ILS"]);
+    expect(r.records.map((x) => [x.investor_name, x.admin_id, x.confidence])).toEqual([
+      ["דנה", "1", 1], ["דנה", "1", 0.5], ["דנה", "1", 1], [null, "9", 1], ["רון", null, 1], ["רון", null, 0.5]]);
+  });
+  it("tells a total from a fund whose name starts with Total", () => {
+    expect(["Total", "Total Portfolio", "Grand total", 'סה"כ', "סך הכל תיק", "Total Market Value"].map(isTotalLabel)).toEqual(Array(6).fill(true));
+    expect(["Total Return Bond Fund", "Total Stock Market ETF", "TotalEnergies", "סהכנסות"].map(isTotalLabel)).toEqual(Array(4).fill(false));
   });
 });

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { supabase } from "@/integrations/supabase/client";
 import { accountKey } from "@/lib/client-match";
+import { allPages } from "@/lib/db-pages";
 import { isCounted } from "@/lib/positions";
 import { canCompare, checkStatement, newestStatements, rowsOfTotal, type CheckRow, type NewestStatement, type StatementCheck } from "@/lib/statement-totals";
 
@@ -14,18 +15,6 @@ export type TotalCheckItem = NewestStatement & {
   /** Holdings from older statements of the same account and source that this statement doesn't list but totals still count. */
   stillCounted: StillCounted[];
 };
-
-const PAGE = 1000;
-/** The database returns at most 1,000 rows per request. */
-async function allPages<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await page(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if ((data ?? []).length < PAGE) return out;
-  }
-}
 
 /** Compares the newest statement of every account with what was approved from it and with what is counted today. */
 export function useTotalCheck() {
