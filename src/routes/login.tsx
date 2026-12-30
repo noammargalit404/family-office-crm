@@ -10,7 +10,7 @@ import { useAuth } from "@/lib/auth";
 import { LanguageSwitch, useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/login")({
-  head: () => ({ meta: [{ title: "Sign in | Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Sign in | Tikly" }] }),
   component: LoginPage,
 });
 

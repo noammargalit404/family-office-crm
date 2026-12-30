@@ -1,4 +1,4 @@
-# Family Office CRM
+# Tikly
 
 Internal family office CRM and client reporting, in Hebrew and English.
 
@@ -27,8 +27,8 @@ npm run dev
 
 | | Repository | Lovable project | Data |
 |---|---|---|---|
-| Real app | `family-office-crm` | Family Office CRM | Real clients, once approved |
-| Test copy | `family-office-crm-test` | Family Office CRM TEST | Sample data only |
+| Real app | `family-office-crm` | Tikly | Real clients, once approved |
+| Test copy | `family-office-crm-test` | Tikly TEST | Sample data only |
 
 1. A change goes to the test copy first and is checked there with sample data.
 2. After approval the same change is merged here, and published in Lovable.

@@ -27,7 +27,7 @@ import { normalizeName } from "@/lib/names";
 import { useClientAccounts } from "@/lib/use-client-accounts";
 
 export const Route = createFileRoute("/_app/clients/")({
-  head: () => ({ meta: [{ title: "Clients | Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Clients | Tikly" }] }),
   component: ClientsPage,
 });
 

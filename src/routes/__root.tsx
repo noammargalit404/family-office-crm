@@ -83,9 +83,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Family Office CRM" },
+      { title: "Tikly" },
       { name: "description", content: "Internal family office CRM and client reporting" },
-            { property: "og:title", content: "Family Office CRM" },
+            { property: "og:title", content: "Tikly" },
       { property: "og:description", content: "Internal family office CRM and client reporting" },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

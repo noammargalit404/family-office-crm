@@ -2,7 +2,7 @@
 // fix the change. Loosen a rule here only after the company approved it.
 import { describe, expect, it } from "vitest";
 
-import { LIVE_PROJECT_ID, isTestCopy } from "./environment";
+import { LIVE_PROJECT_ID, authenticatorName, isTestCopy } from "./environment";
 
 const files = Object.entries(import.meta.glob("/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>)
   .filter(([path]) => !/\.test\.tsx?$|^\/src\/test\//.test(path));
@@ -48,5 +48,6 @@ describe("security rules", () => {
 
   it("knows the real app from the test copy", () => {
     expect([isTestCopy(LIVE_PROJECT_ID), isTestCopy("another"), isTestCopy(undefined)]).toEqual([false, true, false]);
+    expect([authenticatorName(LIVE_PROJECT_ID), authenticatorName("another")]).toEqual(["Tikly", "Tikly TEST"]);
   });
 });

@@ -18,7 +18,7 @@ import { approve } from "@/lib/review-actions";
 import { isClean } from "@/lib/review-rules";
 
 export const Route = createFileRoute("/_app/review")({
-  head: () => ({ meta: [{ title: "Review queue | Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Review queue | Tikly" }] }),
   component: ReviewPage,
 });
 

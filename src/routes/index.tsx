@@ -5,7 +5,7 @@ import { useAuth } from "@/lib/auth";
 import { useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/")({
-  head: () => ({ meta: [{ title: "Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Tikly" }] }),
   component: Index,
 });
 

@@ -6,7 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { LanguageSwitch, useI18n } from "@/lib/i18n";
 
 export const Route = createFileRoute("/_app/settings")({
-  head: () => ({ meta: [{ title: "Settings | Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Settings | Tikly" }] }),
   component: SettingsPage,
 });
 

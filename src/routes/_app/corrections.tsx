@@ -13,7 +13,7 @@ import type { MessageKey } from "@/lib/i18n/en";
 import { CanonicalNameError, revokeCorrection, type CorrectionRow, type RevokeEffect } from "@/lib/review-actions";
 
 export const Route = createFileRoute("/_app/corrections")({
-  head: () => ({ meta: [{ title: "Corrections | Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Corrections | Tikly" }] }),
   component: CorrectionsPage,
 });
 
