@@ -26,7 +26,7 @@ import type { MessageKey } from "@/lib/i18n/en";
 const BUCKET = "raw-files";
 
 export const Route = createFileRoute("/_app/inbox")({
-  head: () => ({ meta: [{ title: "Inbox | Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Inbox | Tikly" }] }),
   component: InboxPage,
 });
 

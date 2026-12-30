@@ -2,7 +2,7 @@
 // {name} placeholders are filled in by t(key, { name: value }).
 export const en = {
   // app shell
-  "app.name": "Family Office CRM",
+  "app.name": "Tikly",
   "app.tagline": "Internal family office CRM and client reporting",
   "nav.inbox": "Inbox",
   "nav.review": "Review queue",
@@ -34,7 +34,7 @@ export const en = {
   "access.waitingBody": "You're signed in, but no role has been assigned to your account yet. Ask an admin to give you a role (Admin, Operations, Relationship manager or Viewer). Client data stays hidden until then.",
 
   // login
-  "login.title": "Sign in | Family Office CRM",
+  "login.title": "Sign in | Tikly",
   "login.signinHint": "Sign in with your work email.",
   "login.signupHint": "Create an account with your work email.",
   "login.email": "Email",

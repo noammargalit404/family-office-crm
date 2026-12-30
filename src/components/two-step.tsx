@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
+import { authenticatorName } from "@/lib/environment";
 import { LanguageSwitch, useI18n } from "@/lib/i18n";
 import { cleanCode, freeName, nextStep, type Factor } from "@/lib/two-step";
 
@@ -142,7 +143,7 @@ export function AddApp({ all, onDone }: { all: Factor[]; onDone: () => Promise<u
     const stale = all.filter((f) => f.status === "unverified");
     for (const f of stale) await supabase.auth.mfa.unenroll({ factorId: f.id });
     const res = await supabase.auth.mfa.enroll({
-      factorType: "totp", issuer: "Family Office CRM", friendlyName: freeName(name.trim() || t("two.appName"), all),
+      factorType: "totp", issuer: authenticatorName(import.meta.env["VITE_SUPABASE_PROJECT_ID"] as string | undefined), friendlyName: freeName(name.trim() || t("two.appName"), all),
     });
     if (res.error) setError(res.error.message);
     else setSetup({ id: res.data.id, qr: res.data.totp.qr_code, secret: res.data.totp.secret });

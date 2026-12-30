@@ -24,7 +24,7 @@ import { hasProblem, useTotalCheck, type TotalCheckItem } from "@/lib/use-total-
 import { holdingReturn, previousValuations, sumReturns, valueChange, type FundReturn, type ReturnBasis } from "@/lib/returns";
 
 export const Route = createFileRoute("/_app/reports/$clientId")({
-  head: () => ({ meta: [{ title: "Client report | Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Client report | Tikly" }] }),
   component: ReportCrafter,
 });
 

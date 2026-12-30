@@ -13,7 +13,7 @@ import { ROLES, isWaiting, sortUsers, type AppRole, type UserRow } from "@/lib/u
 import { listUsersFn, resetTwoStepFn, setBlockedFn, setRoleFn } from "@/lib/users.functions";
 
 export const Route = createFileRoute("/_app/users")({
-  head: () => ({ meta: [{ title: "Users | Family Office CRM" }] }),
+  head: () => ({ meta: [{ title: "Users | Tikly" }] }),
   component: UsersPage,
 });
 

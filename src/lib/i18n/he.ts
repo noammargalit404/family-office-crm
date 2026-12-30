@@ -3,7 +3,7 @@ import type { MessageKey } from "./en";
 // Hebrew texts. Must contain every key in en.ts (TypeScript enforces it).
 export const he: Record<MessageKey, string> = {
   // app shell
-  "app.name": "Family Office CRM",
+  "app.name": "Tikly",
   "app.tagline": "מערכת CRM ודיווח ללקוחות של הפמילי אופיס",
   "nav.inbox": "קבצים נכנסים",
   "nav.review": "תור בדיקה",
@@ -35,7 +35,7 @@ export const he: Record<MessageKey, string> = {
   "access.waitingBody": "התחברת, אבל עדיין לא הוגדר לך תפקיד. בקש ממנהל המערכת להגדיר לך תפקיד (מנהל מערכת, תפעול, מנהל קשרי לקוחות או צפייה בלבד). עד אז נתוני הלקוחות מוסתרים.",
 
   // login
-  "login.title": "כניסה | Family Office CRM",
+  "login.title": "כניסה | Tikly",
   "login.signinHint": "התחבר עם כתובת האימייל של העבודה.",
   "login.signupHint": "צור חשבון עם כתובת האימייל של העבודה.",
   "login.email": "אימייל",
