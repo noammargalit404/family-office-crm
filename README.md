@@ -1,6 +1,6 @@
 # Family Office CRM
 
-create a blank empty project for me and call it Family Office CRM
+Internal family office CRM and client reporting, in Hebrew and English.
 
 This project was built with [Lovable](https://lovable.dev).
 
@@ -22,3 +22,19 @@ cd <repository-name>
 npm i
 npm run dev
 ```
+
+## The real app and the test copy
+
+| | Repository | Lovable project | Data |
+|---|---|---|---|
+| Real app | `family-office-crm` | Family Office CRM | Real clients, once approved |
+| Test copy | `family-office-crm-test` | Family Office CRM TEST | Sample data only |
+
+1. A change goes to the test copy first and is checked there with sample data.
+2. After approval the same change is merged here, and published in Lovable.
+3. A database change is asked for in each project's Lovable chat, in the test copy first. In the real app it takes effect at once, before publishing.
+
+These files belong to each project and are never copied between the two: `.env`, `drizzle/`, `supabase/`, `src/integrations/supabase/`.
+Don't connect the statements mailbox to the test copy.
+
+`src/lib/guardrails.test.ts` checks the security rules (outside addresses, outside AI, keys, sign-in). Run all tests before every merge.

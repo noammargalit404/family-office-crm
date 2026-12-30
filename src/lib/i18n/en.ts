@@ -11,6 +11,7 @@ export const en = {
   "nav.corrections": "Corrections",
   "nav.users": "Users",
   "nav.settings": "Settings",
+  "app.testCopy": "Test copy. Sample data only: never put real client files here.",
   "common.loading": "Loading…",
   "common.cancel": "Cancel",
   "common.save": "Save",

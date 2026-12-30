@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { TestCopyBanner } from "@/components/test-copy-banner";
 import { AuthProvider } from "../lib/auth";
 import { I18nProvider } from "../lib/i18n";
 
@@ -125,6 +126,7 @@ function RootComponent() {
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <I18nProvider>
       <AuthProvider>
+        <TestCopyBanner />
         <Outlet />
       </AuthProvider>
       </I18nProvider>
