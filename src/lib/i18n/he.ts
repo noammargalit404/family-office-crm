@@ -12,6 +12,7 @@ export const he: Record<MessageKey, string> = {
   "nav.corrections": "תיקונים",
   "nav.users": "משתמשים",
   "nav.settings": "הגדרות",
+  "app.testCopy": "עותק בדיקה. נתוני דוגמה בלבד: אין להעלות לכאן קבצים של לקוחות אמיתיים.",
   "common.loading": "טוען…",
   "common.cancel": "ביטול",
   "common.save": "שמירה",
